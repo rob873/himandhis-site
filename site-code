@@ -1,0 +1,2023 @@
+#!/usr/bin/env python3
+"""Build the HIM&HIS static site into dist/."""
+import os, json, shutil, re, html
+from theme import *
+import content as C
+
+OUT='dist'
+def write(slug, doc):
+    p=os.path.join(OUT, slug, 'index.html') if slug else os.path.join(OUT,'index.html')
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p,'w').write(doc)
+
+# ------------------------------------------------------------ image casting
+HERO      = '05'   # living room, coffered ceiling, warm
+GALLERIES = {
+ 'kitchens'  : dict(name='Kitchens',       lead='14', imgs=['14','02','19','35','42','40','28','11'],
+                    blurb='The room everyone ends up in. Cabinetry, stone and light, arranged around how a family actually moves through a morning.', meta='Kitchen design and renovation by HIM&HIS Design — Cleveland and beyond. Cabinetry, stone and light, arranged around how a family lives.'),
+ 'living'    : dict(name='Living spaces',  lead='05', imgs=['05','17','32','16','44','21','37','25','13','39'],
+                    blurb='Rooms built for company and for Sunday. Layered, durable, and comfortable enough that nobody is afraid to sit down.', meta='Living rooms and family rooms by HIM&HIS Design. Layered, durable and comfortable enough to use — selected projects from the Cleveland studio.'),
+ 'bedrooms'  : dict(name='Bedrooms',       lead='22', imgs=['22','12','09','46'],
+                    blurb='The quietest rooms in the house, and the ones most often left until last. Soft light, restful colour, nothing shouting.', meta='Bedroom and primary suite design by HIM&HIS Design. Soft light, restful colour and rooms built for rest. Selected projects from Cleveland.'),
+ 'bathrooms' : dict(name='Bathrooms',      lead='34', imgs=['34','07','15','38','01','47'],
+                    blurb='Primary suites, guest baths and powder rooms — usually inside a footprint somebody drew in 1924 and never expected you to enjoy.', meta='Bathroom design and renovation by HIM&HIS Design — primary suites, guest baths and powder rooms, often inside difficult older footprints.'),
+ 'commercial': dict(name='Commercial',     lead='04', imgs=['04','03','20','29','45','41','33','26','08','36','30','24'],
+                    blurb='Retail and hospitality spaces that feel like somewhere, not like anywhere. A brand you sense rather than read.', meta='Retail and hospitality interiors by HIM&HIS Design. Spaces that feel like somewhere rather than anywhere. Selected commercial projects.'),
+}
+SVC_IMG = {'design-consulting':'24','renovation':'02','new-construction':'40'}
+AREA_IMG= {'shaker-heights':'17','cleveland-heights':'16','chagrin-falls':'39',
+           'gates-mills':'14','hunting-valley':'32','bratenahl':'22',
+           'lakewood':'25','rocky-river':'44','bay-village':'37',
+           'ohio-city':'08','detroit-shoreway':'03'}
+WEST = {p['id']:p for p in json.load(open('data-west.json'))['pages']}
+
+# ------------------------------------------------------------ schema
+BUSINESS={
+ "@context":"https://schema.org","@type":"InteriorDesign","@id":SITE+"/#business",
+ "name":NAME,"alternateName":"Him & His Design","url":SITE,"email":EMAIL,"telephone":"+1-216-236-3883",
+ "foundingDate":"2020","priceRange":"$$$$",
+ "description":"Residential interior design studio in Cleveland, Ohio. Design consulting, renovation and new construction for older and estate homes, in Greater Cleveland and across the United States.",
+ "address":{"@type":"PostalAddress","streetAddress":"5900 Detroit Avenue","addressLocality":"Cleveland",
+            "addressRegion":"OH","postalCode":"44102","addressCountry":"US"},
+ "openingHoursSpecification":[{"@type":"OpeningHoursSpecification",
+   "dayOfWeek":["Monday","Tuesday","Wednesday","Thursday","Friday"],"opens":"09:00","closes":"19:00"}],
+ "areaServed":[{"@type":"City","name":n} for n in
+   ["Cleveland","Lakewood","Rocky River","Bay Village","Shaker Heights","Cleveland Heights",
+    "Chagrin Falls","Gates Mills","Hunting Valley","Bratenahl"]]
+   +[{"@type":"Country","name":"United States"}],
+ "founder":{"@type":"Person","name":"Robert Oriti"},
+ "sameAs":[IG,PIN,"https://www.facebook.com/himandhisdesign/"],
+ "image":SITE+"/img/05-1600.jpg",
+}
+def crumbs(*pairs):
+    return {"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[
+      {"@type":"ListItem","position":i+1,"name":n,"item":SITE+u} for i,(n,u) in enumerate(pairs)]}
+
+# ============================================================== HOME
+def home():
+    t = 'Cleveland Interior Design Studio | HIM&HIS Design'
+    d = ('A Cleveland interior design studio. We make homes that look gathered rather than '
+         'decorated — renovation, new construction and consulting, a few projects at a time.')
+    h1  = 'The decisions made well, once.'
+    sub = ('A Cleveland interior design studio. We make homes that look gathered rather than '
+           'decorated — here, and wherever else your family keeps one.')
+
+    svcs=[('Design Consulting','design-consulting',
+           'A morning in your home and a plan you can act on. For when you want to get one part right before committing to all of it.'),
+          ('Renovation','renovation',
+           'Kitchens, primary suites and whole homes. We hold the concept, the drawings, the sourcing and your contractor, through to the last light switch.'),
+          ('New Construction','new-construction',
+           'We come in at plan review, before the builder locks the specs — so a new home arrives with some depth to it instead of waiting years to earn any.')]
+    svc_rows=''.join(f'''<a class="svc rv" href="/services/{s}/">
+  <div class="row"><span class="n">0{i+1}</span>
+    <h3 class="d3">{e(n)}</h3>
+    <p class="meta">{e(bl)}</p>
+    <span class="ar">&rarr;</span></div></a>''' for i,(n,s,bl) in enumerate(svcs))
+
+    tiles=''.join(f'''<a class="tile rv" href="/work/{s}/">{img(g['lead'],"(max-width:600px) 92vw, 46vw")}
+  <div class="cap"><h3 class="d4">{e(g['name'])}</h3><span>View work</span></div></a>'''
+      for s,g in list(GALLERIES.items())[:4])
+
+    body=f'''
+{hero(HERO, h1, sub)}
+
+<section class="pad bg-white"><div class="wrap">
+  <div class="split wide-l">
+    <div class="txt rv"><p class="eyebrow">The studio</p>
+      <h2 class="d2">A home should feel like the people in it.</h2>
+      <div class="lede" style="margin-top:1.8rem">
+        <p>That sounds simple. It is the hardest part of the work. Almost any room can be made to
+        photograph well. The harder thing is a room that holds a Tuesday morning, a full table in
+        November and twenty years of family life, and only looks better for it.</p>
+        <p>So we build homes the way the good ones happen anyway &mdash; layer by layer. Something
+        inherited next to something new. A rug that has been walked on. Nothing in the house
+        matching anything else on purpose.</p>
+      </div>
+      <p style="margin-top:2.2rem"><a class="tlink" href="/about/">About the studio<span class="ar">&rarr;</span></a></p>
+    </div>
+    <div class="rv">{img('29',"(max-width:860px) 92vw, 44vw")}</div>
+  </div>
+</div></section>
+
+<section class="pad-b bg-white"><div class="wrap">
+  <div class="pair">
+    <figure class="a rv">{img('15',"(max-width:860px) 92vw, 58vw")}
+      <figcaption>Primary bath &mdash; Gates Mills</figcaption></figure>
+    <figure class="b rv">{img('30',"(max-width:860px) 92vw, 30vw")}
+      <figcaption>Sourcing &amp; specification</figcaption></figure>
+  </div>
+</div></section>
+
+<section class="pad bg-sand"><div class="wrap">
+  <p class="eyebrow rv">Selected work</p>
+  <div class="split" style="align-items:end;margin-bottom:clamp(34px,4.5vw,64px)">
+    <h2 class="d2 rv" style="max-width:17ch">Homes that look like they happened slowly.</h2>
+    <p class="rv" style="justify-self:start"><a class="tlink" href="/work/">All work<span class="ar">&rarr;</span></a></p>
+  </div>
+  <div class="g g2">{tiles}</div>
+</div></section>
+
+<section class="pad bg-ink"><div class="wrap"><div class="mid" style="text-align:center;margin-inline:auto">
+  <p class="eyebrow lt rv">The idea</p>
+  <blockquote class="rv"><p class="d2" style="max-width:23ch;margin-inline:auto;color:#fff">
+    The homes we love were never decorated. They were gathered.</p></blockquote>
+  <p class="lede rv" style="max-width:52ch;margin:2.4rem auto 0">A piece at a time, over years,
+    with things that came from somewhere and a few that will go to someone. Our work is giving
+    yours a head start &mdash; and then being around for the parts that come later.</p>
+</div></div></section>
+
+<section class="pad bg-white"><div class="wrap">
+  <p class="eyebrow rv">Services</p>
+  <h2 class="d2 rv" style="max-width:16ch;margin-bottom:clamp(30px,4vw,56px)">Three ways to begin.</h2>
+  {svc_rows}
+</div></section>
+
+<section class="pad bg-ice"><div class="wrap"><div class="mid">
+  <p class="eyebrow rv">Where we work</p>
+  <h2 class="d2 rv" style="max-width:19ch">Both sides of the river.</h2>
+  <p class="lede rv" style="margin-top:2rem;max-width:60ch">The studio is on Detroit Avenue in
+    Detroit&ndash;Shoreway, so the west side is home ground &mdash; Lakewood, Rocky River, Bay
+    Village, Ohio City. Across the river we work in Shaker Heights, Cleveland Heights, Chagrin
+    Falls, Gates Mills, Hunting Valley and Bratenahl. And the rest is wherever a family keeps a
+    second home: Florida, the Great Lakes, the Northeast, the Mountain West. We go to the house.
+    That part is never negotiable.</p>
+  <p class="rv" style="margin-top:2.6rem"><a class="tlink" href="/work/">See the work<span class="ar">&rarr;</span></a></p>
+</div></div></section>
+
+<section class="pad bg-white"><div class="wrap"><div class="split">
+  <div class="rv">{img('24',"(max-width:860px) 92vw, 46vw")}</div>
+  <div class="txt rv"><p class="eyebrow">How it goes</p>
+    <h2 class="d2">You will always know where you are.</h2>
+    <p class="lede" style="margin-top:1.7rem">Seven phases, from a thirty-minute phone call to the
+    morning the last thing is set down. At every one you know what we need from you, what we are
+    doing, and what arrives at the end of it. Nobody enjoys a renovation they cannot see the shape
+    of.</p>
+    <p style="margin-top:2.2rem"><a class="tlink" href="/process/">Our process<span class="ar">&rarr;</span></a></p>
+  </div>
+</div></div></section>
+
+{cta()}'''
+    return page('', t, d, body, hero_dark=True,
+                schema={"@context":"https://schema.org","@graph":[BUSINESS,
+                  {"@type":"WebSite","url":SITE,"name":NAME,
+                   "publisher":{"@id":SITE+"/#business"}}]})
+
+# ============================================================== WORK
+def work_index():
+    tiles=''.join(f'''<a class="tile rv" href="/work/{s}/">{img(g['lead'],"(max-width:600px) 92vw, 46vw")}
+      <div class="cap"><h2 class="d4">{e(g['name'])}</h2><span>{len(g['imgs'])} projects</span></div></a>'''
+      for s,g in GALLERIES.items())
+    body=f'''{phdr('Work','Houses we have loved.',
+      'Kitchens, whole houses and new builds. Most of them were standing long before we got there, and the good ones will be standing long after — a little easier to live in than we found them.')}
+<section class="pad-b"><div class="wrap"><div class="g g2">{tiles}</div></div></section>
+{cta()}'''
+    return page('work','Work | Cleveland Interior Design Projects — HIM&HIS Design',
+      "Selected residential interiors by HIM&HIS Design — kitchens, whole-home renovations and new builds in Cleveland and across the country.",
+      body, cur='/work/', og_img='14',
+      schema=crumbs(("Home","/"),("Work","/work/")))
+
+def gallery(slug,g):
+    items=''
+    for i,k in enumerate(g['imgs']):
+        wide = M[k]['w']>=M[k]['h']
+        span = 'grid-column:span 2' if (wide and i%3==0) else ''
+        items+=f'<figure class="rv" style="{span}">{img(k,"(max-width:600px) 92vw, (max-width:1080px) 46vw, 31vw")}</figure>'
+    body=f'''{phdr('Work', g['name']+'.', g['blurb'])}
+<section class="pad-b"><div class="wrap">
+  <div class="g g3" style="align-items:start">{items}</div>
+  <p class="rv" style="margin-top:clamp(40px,5vw,72px)"><a class="tlink" href="/work/">All work<span class="ar">&rarr;</span></a></p>
+</div></section>
+{cta()}'''
+    return page(f'work/{slug}', f"{g['name']} | Interior Design by HIM&HIS Design",
+      g.get('meta') or C.clean(g['blurb']),
+      body, cur='/work/', og_img=g['lead'],
+      schema=crumbs(("Home","/"),("Work","/work/"),(g['name'],f"/work/{slug}/")))
+
+# ============================================================== SERVICES
+PRICES=[("Design consultation","Two hours at the house, written notes and recommendations afterwards. Credited toward the retainer if you go on to a full project.","$450"),
+        ("Kitchen renovation","Total project cost — construction, materials, furnishings and every professional fee.","From $125,000"),
+        ("Full-home renovation","Multi-room or whole-house scope, concept through installation.","From $350,000"),
+        ("New construction","Interiors specified alongside your builder from plan review forward.","From $1.5M")]
+
+def price_table(note=True):
+    rows=''.join(f'''<div class="price rv"><div class="n">{e(n)}<small>{e(s)}</small></div>
+      <div class="f">{e(f)}</div></div>''' for n,s,f in PRICES)
+    n=('<p class="small rv" style="margin-top:1.8rem;max-width:62ch">These are total project costs, not our design fee. '
+       'Design fees are scope-based and quoted after the Discovery Call. A $5,000 retainer books your place in the '
+       'calendar and is credited against the final invoice.</p>') if note else ''
+    return rows+n
+
+def services_hub():
+    t,d,h1=C.seo('services-hub')
+    cards=''
+    for i,(sid,nm) in enumerate([('design-consulting','Design Consulting'),
+                                 ('renovation','Renovation'),('new-construction','New Construction')]):
+        blurb=C.paras(sid,'',1)
+        blurb=blurb[0] if blurb else ''
+        cards+=f'''<a class="tile rv" href="/services/{sid}/">{img(SVC_IMG[sid],"(max-width:860px) 92vw, 31vw")}
+          <div class="cap"><h2 class="d4">{e(nm)}</h2><span>Read more</span></div></a>'''
+    body=f'''{phdr('Services', h1 or 'Our services.',
+      'Three ways in, depending on how much of it you want to hand over. All of them start the same way, with a phone call and a conversation about the house.')}
+<section class="pad-b"><div class="wrap"><div class="g g3">{cards}</div></div></section>
+
+<section class="pad bg-sand"><div class="wrap"><div class="mid">
+  <p class="eyebrow rv">Investment</p>
+  <h2 class="d2 rv" style="margin-bottom:clamp(28px,3.5vw,48px);max-width:20ch">What this costs, before you have to ask.</h2>
+  {price_table()}
+</div></div></section>
+
+<section class="pad bg-white"><div class="wrap"><div class="split">
+  <div class="txt rv"><p class="eyebrow">Not sure which</p>
+    <h2 class="d2">Start with the call.</h2>
+    <p class="lede" style="margin-top:1.6rem">Thirty minutes, by phone, no charge. We ask about the house, who lives in it and what you want back from it. If we are not the right studio for the project, we will say so on the call rather than in a proposal three weeks later.</p>
+    <p style="margin-top:2.2rem"><a class="btn" href="{BOOK}">Start a project<span class="ar">&rarr;</span></a></p>
+  </div>
+  <div class="rv">{img('19',"(max-width:860px) 92vw, 46vw")}</div>
+</div></div></section>'''
+    return page('services',t,d,body,cur='/services/',og_img='02',
+      schema=crumbs(("Home","/"),("Services","/services/")))
+
+def service_detail(sid, nm):
+    t,d,h1=C.seo(sid)
+    secs=[]; cur=None
+    for b in C.blocks(sid):
+        if b['type'] in ('heading2',):
+            cur={'h':b['text'],'items':[]}; secs.append(cur)
+        elif b['type'] in ('paragraph','list') and cur is not None:
+            cur['items'].append((b['type'],b['text']))
+        elif b['type']=='heading3' and cur is not None:
+            cur['items'].append(('h3',b['text']))
+    out=''
+    for i,s in enumerate(secs):
+        inner=''
+        for kind,txt in s['items']:
+            if kind=='h3': inner+=f'<h3 class="d4" style="margin:2.4rem 0 .7rem">{e(txt)}</h3>'
+            elif kind=='list':
+                inner+='<ul style="padding-left:1.1rem;margin:0 0 1.35em">'+''.join(
+                    f'<li style="margin-bottom:.5rem">{e(l)}</li>' for l in txt.split('\n') if l.strip())+'</ul>'
+            else: inner+=f'<p>{e(txt)}</p>'
+        out+=f'''<div class="rv" style="padding-block:clamp(26px,3.4vw,48px);border-top:1px solid var(--line)">
+          <div class="split wide-r" style="align-items:start">
+            <h2 class="d3">{e(s['h'])}</h2><div class="prose">{inner}</div></div></div>'''
+    body=f'''{phdr('Service', h1 or nm+'.')}
+<section class="pad-b"><div class="wrap">{img(SVC_IMG[sid],"100vw")}</div></section>
+<section class="pad-b"><div class="wrap">{out}</div></section>
+{cta()}'''
+    return page(f'services/{sid}',t,d,body,cur='/services/',og_img=SVC_IMG[sid],
+      schema=crumbs(("Home","/"),("Services","/services/"),(nm,f"/services/{sid}/")))
+
+# ============================================================== ABOUT
+TEAM_DIR='brand/team'
+def team_photo(first):
+    """Use brand/team/<first>.jpg if Rob has dropped one in; otherwise a labelled slot."""
+    for ext in ('jpg','jpeg','png','webp'):
+        p=f'{TEAM_DIR}/{first.lower()}.{ext}'
+        if os.path.exists(p): return p
+    return None
+
+TEAM=[
+ ("Rob","Robert Oriti","Co-Founder",
+  "Rob&rsquo;s background is in hospitality and real estate. He came to design working alongside investors &mdash; "
+  "learning, house after house, what buyers respond to and what they walk away from, and how much of it comes down to "
+  "decisions made long before anyone chose a paint colour. He co-founded the studio with Adam in 2020."),
+ ("Adam","Adam","Co-Founder & CEO",
+  "Adam came to interiors by a longer route. He spent years in hospitality and events, designing weddings across "
+  "northeast Ohio &mdash; work that teaches you to plan backwards from a fixed date, and to build rooms that hold up "
+  "under a hundred people arriving at once. A career in new construction followed, which is where drawings, trades and "
+  "schedules became second nature. He founded the studio with Rob in 2020 and runs it. Between the two backgrounds he "
+  "tends to see the logistics of a project before anyone else in the room does."),
+ ("Kay","Kay","Lead Designer",
+  "Kay grew up in the industry and studied at Kent State. She leads design on our projects &mdash; the drawings, the "
+  "selections, and the detail that decides whether a room reads as considered or merely finished. She also owns "
+  "Delivery by the Falls, the receiving warehouse every one of our orders passes through, which means the person "
+  "specifying your furniture is the same person accountable for it arriving intact. That is not a common arrangement, "
+  "and it is a large part of why installation day goes the way it does."),
+]
+
+def about():
+    t,d,h1=C.seo('about')
+    ps=[b['text'] for b in C.blocks('about') if b['type']=='paragraph'][:4]
+    cards=''
+    for first,full,role,bio in TEAM:
+        src=team_photo(first)
+        if src:
+            out=f'{OUT}/img/team-{first.lower()}.jpg'
+            os.makedirs(os.path.dirname(out),exist_ok=True)
+            from PIL import Image as _I
+            _im=_I.open(src).convert('RGB'); _im.thumbnail((1200,1600),_I.LANCZOS)
+            _im.save(out,'JPEG',quality=84,optimize=True,progressive=True)
+            _w,_h=_im.size
+            slot=(f'<picture class="ph" style="--r:{_w/_h:.4f}">'
+                  f'<img src="/img/team-{first.lower()}.jpg" width="{_w}" height="{_h}" loading="lazy" '
+                  f'decoding="async" alt="Studio portrait of {e(full)} of HIM&amp;HIS Design"></picture>')
+        else:
+            slot=f'<div class="pslot">Portrait of {e(first)}<br>to be uploaded</div>'
+        r=f'<p class="role">{e(role)}</p>' if role else '<p class="role">&nbsp;</p>'
+        b=f'<p class="small" style="font-size:.94rem;line-height:1.75">{bio}</p>' if bio else ''
+        cards+=f'<div class="rv">{slot}<h3>{e(full)}</h3>{r}{b}</div>'
+    body=f'''{phdr('About', 'Three of us, and a studio on Detroit Avenue.')}
+<section class="pad-b"><div class="wrap">{img('29',"100vw")}</div></section>
+
+<section class="pad-b bg-white"><div class="wrap"><div class="split wide-l" style="align-items:start">
+  <div class="prose rv">{''.join(f'<p class="lede" style="margin-bottom:1.3em">{e(p)}</p>' for p in ps[:2])}</div>
+  <div class="rv">{''.join(f'<p>{e(p)}</p>' for p in ps[2:4])}</div>
+</div></div></section>
+
+<section class="pad bg-sand"><div class="wrap">
+  <p class="eyebrow rv">The team</p>
+  <h2 class="d2 rv" style="margin-bottom:clamp(34px,4.5vw,62px);max-width:16ch">Three of us, and a calendar we protect.</h2>
+  <div class="team">{cards}</div>
+</div></section>
+
+<section class="pad bg-white"><div class="wrap"><div class="split rev">
+  <div class="txt rv"><p class="eyebrow">The studio</p>
+    <h2 class="d2">5900 Detroit Avenue.</h2>
+    <p class="lede" style="margin-top:1.6rem">Our office and the room where we meet clients, in the Detroit&ndash;Shoreway neighbourhood on Cleveland&rsquo;s near west side. It is a working studio rather than a shop — samples, drawings and furniture on their way somewhere else. Visits are by appointment.</p>
+    <p style="margin-top:2rem" class="small">{e(ADDR)}<br><a href="tel:{TEL}">{e(PHONE)}</a></p>
+  </div>
+  <div class="rv">{img('20',"(max-width:860px) 92vw, 46vw")}</div>
+</div></div></section>
+{cta()}'''
+    return page('about',t,d,body,cur='/about/',og_img='29',
+      schema=crumbs(("Home","/"),("About","/about/")))
+
+# ============================================================== PROCESS
+def process():
+    t,d,h1=C.seo('process')
+    steps=[]; cur=None
+    for b in C.blocks('process'):
+        if b['type'] in ('heading2','heading3') and re.match(r'^(Phase|\d)', b['label']) or \
+           (b['type']=='heading2' and cur is None):
+            pass
+        if b['type'] in ('heading2','heading3'):
+            cur={'h':b['text'],'p':[]}; steps.append(cur)
+        elif b['type']=='paragraph' and cur is not None:
+            cur['p'].append(b['text'])
+    steps=[s for s in steps if s['p']][:8]
+    rows=''.join(f'''<div class="step rv"><div class="num">{i+1:02d}</div>
+      <div class="body"><h3>{e(s['h'])}</h3>{''.join(f'<p>{e(p)}</p>' for p in s['p'][:2])}</div></div>'''
+      for i,s in enumerate(steps))
+    body=f'''{phdr('Process', 'How a house gets made.',
+      'Every project runs the same seven phases, in the same order. You will always know which one you are in, what we need from you this week, and what lands at the end of it.')}
+<section class="pad-b"><div class="wrap"><div class="mid">{rows}</div></div></section>
+
+<section class="pad bg-ice"><div class="wrap"><div class="facts">
+  <div class="fact rv"><div class="k">30 min</div><div class="v">Discovery Call, by phone, no charge</div></div>
+  <div class="fact rv"><div class="k">8&ndash;12 wks</div><div class="v">Typical wait before design begins</div></div>
+  <div class="fact rv"><div class="k">4&ndash;6 mo</div><div class="v">Design, before a tool is picked up</div></div>
+  <div class="fact rv"><div class="k">10&ndash;14 mo</div><div class="v">Renovation, start to installation</div></div>
+</div></div></section>
+{cta()}'''
+    return page('process',t,d,body,cur='/process/',og_img='24',
+      schema=crumbs(("Home","/"),("Process","/process/")))
+
+# ============================================================== AREAS
+AREAS_WEST=[('lakewood','Lakewood'),('rocky-river','Rocky River'),('bay-village','Bay Village'),
+            ('ohio-city','Ohio City'),('detroit-shoreway','Detroit\u2013Shoreway')]
+AREAS_EAST=[('shaker-heights','Shaker Heights'),('cleveland-heights','Cleveland Heights'),
+            ('chagrin-falls','Chagrin Falls'),('gates-mills','Gates Mills'),
+            ('hunting-valley','Hunting Valley'),('bratenahl','Bratenahl')]
+AREAS=AREAS_WEST+AREAS_EAST
+
+def area_west(aid,nm):
+    p=WEST[aid]
+    secs=''.join(f'''<div class="rv" style="padding-block:clamp(24px,3vw,42px);border-top:1px solid var(--line)">
+      <div class="split wide-r" style="align-items:start">
+        <h2 class="d3">{e(s['h'])}</h2>
+        <div class="prose">{''.join(f'<p>{e(x)}</p>' for x in s['p'])}</div></div></div>'''
+      for s in p['sections'])
+    others=''.join(f'<li style="margin-bottom:.6rem"><a href="/interior-design/{a}/">{e(n)}</a></li>'
+                   for a,n in AREAS if a!=aid)
+    body=f'''{phdr('Where we work', p['h1'])}
+<section class="pad-b"><div class="wrap">{img(AREA_IMG[aid],"100vw")}</div></section>
+<section class="pad-b"><div class="wrap"><div class="mid">
+  <div class="lede rv" style="margin-bottom:clamp(30px,4vw,56px)">{''.join(f'<p>{e(x)}</p>' for x in p['lede'])}</div>
+  {secs}
+</div></div></section>
+<section class="pad bg-ice"><div class="wrap"><div class="split">
+  <div class="rv"><p class="eyebrow">Also close by</p>
+    <ul style="list-style:none;padding:0;margin:0;columns:2;font-size:1.05rem">{others}</ul></div>
+  <div class="rv"><p class="lede">Our studio is at 5900 Detroit Avenue, so most of this is a short drive. We also work well beyond Ohio &mdash; Florida, the Great Lakes, the Northeast and the Mountain West. We go to the house, wherever it is.</p>
+    <p style="margin-top:1.8rem"><a class="btn" href="{BOOK}">Start a project<span class="ar">&rarr;</span></a></p></div>
+</div></div></section>'''
+    return page(f'interior-design/{aid}', p['titleTag'], p['metaDescription'], body,
+                og_img=AREA_IMG[aid],
+                schema=crumbs(("Home","/"),(nm,f"/interior-design/{aid}/")))
+
+def area(aid,nm):
+    t,d,h1=C.seo(aid)
+    secs=C.area_body(aid)
+    lead=secs[0]['p'][:2] if secs else []
+    rest=''
+    for s in secs:
+        if s['h'] is None: continue
+        rest+=f'''<div class="rv" style="padding-block:clamp(24px,3vw,42px);border-top:1px solid var(--line)">
+          <div class="split wide-r" style="align-items:start">
+            <h2 class="d3">{e(s['h'])}</h2>
+            <div class="prose">{''.join(f'<p>{e(p)}</p>' for p in s['p'])}</div></div></div>'''
+    others=''.join(f'<li style="margin-bottom:.6rem"><a href="/interior-design/{a}/">{e(n)}</a></li>'
+                   for a,n in AREAS if a!=aid)
+    body=f'''{phdr('Areas served', h1 or f'Interior design in {nm}.')}
+<section class="pad-b"><div class="wrap">{img(AREA_IMG[aid],"100vw")}</div></section>
+<section class="pad-b"><div class="wrap"><div class="mid">
+  <div class="lede rv" style="margin-bottom:clamp(30px,4vw,56px)">{''.join(f'<p>{e(p)}</p>' for p in lead)}</div>
+  {rest}
+</div></div></section>
+<section class="pad bg-ice"><div class="wrap"><div class="split">
+  <div class="rv"><p class="eyebrow">Also close by</p>
+    <ul style="list-style:none;padding:0;margin:0;columns:2;font-size:1.05rem">{others}</ul></div>
+  <div class="rv"><p class="lede">Our studio is at 5900 Detroit Avenue in Cleveland, and the practice reaches well past it &mdash; Florida, the Great Lakes, the Northeast and the Mountain West. We travel to every project.</p>
+    <p style="margin-top:1.8rem"><a class="btn" href="{BOOK}">Start a project<span class="ar">&rarr;</span></a></p></div>
+</div></div></section>'''
+    return page(f'interior-design/{aid}',t,d,body,og_img=AREA_IMG[aid],
+      schema=crumbs(("Home","/"),(nm,f"/interior-design/{aid}/")))
+
+# ============================================================== FAQ
+def faq():
+    qs=C.faq_questions()
+    accs=''.join(f'''<details class="acc rv"><summary><h2>{e(q['q'])}</h2><span class="pm"></span></summary>
+      <div class="ans">{''.join(f'<p>{e(p)}</p>' for p in q['a'].split(chr(10)) if p.strip())}</div></details>'''
+      for q in qs)
+    sch={"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
+        {"@type":"Question","name":q['q'],"acceptedAnswer":{"@type":"Answer","text":q['a']}} for q in qs]}
+    body=f'''{phdr('Questions','Frequently asked.',
+      'Fees, process, timelines and how we work — the things people ask before commissioning a designer.')}
+<section class="pad-b"><div class="wrap"><div class="mid">{accs}</div></div></section>
+{cta("Still have a question?","Ask it on the call. Thirty minutes, by phone, no charge.")}'''
+    return page('faq','Frequently Asked Questions | HIM&HIS Design',
+      'Fees, process, timelines and how we work — answers to what Cleveland homeowners ask before commissioning an interior designer.',
+      body, schema=sch, og_img='28')
+
+# ============================================================== INQUIRY
+def start():
+    fields=C.form_fields()
+    fh=''
+    for f in fields:
+        ty=f.get('type','text'); req=f.get('required')
+        star='<span class="req">*</span>' if req else ''
+        lab=e(f["label"])+' '+star
+        hint=f'<span class="hint">{e(f["helpText"])}</span>' if f.get('helpText') else ''
+        nm='f'+str(f.get('n',0))
+        r=' required' if req else ''
+        if ty in ('select','radio') and f.get('options'):
+            opts=''.join(f'<option>{e(o)}</option>' for o in f['options'])
+            ctl=f'<select name="{nm}"{r}><option value="">Please choose</option>{opts}</select>'
+        elif ty=='textarea': ctl=f'<textarea name="{nm}"{r}></textarea>'
+        elif ty=='checkbox' and f.get('options'):
+            ctl=''.join(f'<label style="display:flex;gap:.6rem;align-items:center;text-transform:none;letter-spacing:0;font-size:.95rem;font-weight:300;margin-bottom:.5rem"><input type="checkbox" name="{nm}" value="{e(o)}" style="width:auto">{e(o)}</label>' for o in f['options'])
+        else:
+            it={'email':'email','tel':'tel'}.get(ty,'text')
+            ctl=f'<input type="{it}" name="{nm}"{r}>'
+        fh+=f'<div class="field"><label>{lab}{hint}</label>{ctl}</div>'
+    wwu=C.INQ['workWithUs']
+    ps=[x for x in wwu['blocks'] if x['type'] in ('paragraph','list')]
+    intro=[x['text'] for x in ps if x['type']=='paragraph'][:1]
+    # sidebar: who-we-work-with + the list it introduces + the price floor
+    def grab(label, kind=None):
+        for x in wwu['blocks']:
+            if label.lower() in x['label'].lower() and (kind is None or x['type']==kind):
+                return x['text']
+        return ''
+    side_p  = grab('Who we work with — opening')
+    side_li = grab('The work we are looking for','list')
+    side_pr = grab('Floor statement')
+    side_ld = grab('Price ladder','list')
+    body=f'''{phdr('Start a project','Tell us about the house.',
+      C.clean(intro[0]) if intro else '')}
+<section class="pad-b"><div class="wrap"><div class="split wide-l" style="align-items:start">
+  <div class="rv">
+    <form name="inquiry" method="POST" data-netlify="true" netlify-honeypot="bot-field" action="/thank-you/">
+      <input type="hidden" name="form-name" value="inquiry">
+      <p style="display:none"><label>Leave blank <input name="bot-field"></label></p>
+      {fh}
+      <button class="btn solid" type="submit">Send enquiry<span class="ar">&rarr;</span></button>
+      <p class="small" style="margin-top:1.4rem">We reply within two to three business days.</p>
+    </form>
+  </div>
+  <aside class="rv" style="position:sticky;top:120px">
+    <div class="callout">
+      <h3 class="d4" style="margin-bottom:1rem">Who we work with</h3>
+      <p class="small" style="font-size:.94rem;line-height:1.75">{e(side_p)}</p>
+      <ul class="small" style="font-size:.94rem;line-height:1.7;padding-left:1.1rem;margin:.9rem 0 0">
+        {''.join(f'<li style="margin-bottom:.4rem">{e(x)}</li>' for x in side_li.split(chr(10)) if x.strip())}</ul>
+      <hr class="rule" style="margin:1.6rem 0">
+      <h3 class="d4" style="margin-bottom:1rem">What this costs</h3>
+      <p class="small" style="font-size:.94rem;line-height:1.75">{e(side_pr.split(chr(10))[0])}</p>
+      <ul class="small" style="font-size:.94rem;line-height:1.7;padding-left:1.1rem;margin:.9rem 0 0">
+        {''.join(f'<li style="margin-bottom:.4rem">{e(x)}</li>' for x in side_ld.split(chr(10)) if x.strip())}</ul>
+      <hr class="rule" style="margin:1.6rem 0">
+      <p class="small" style="font-size:.94rem"><strong>Prefer to talk?</strong><br>
+        <a href="tel:{TEL}">{e(PHONE)}</a><br><a href="mailto:{EMAIL}">{e(EMAIL)}</a><br>
+        Monday to Friday, 9am&ndash;7pm</p>
+      <p style="margin-top:1.3rem"><a class="tlink" href="{CALL}" rel="noopener">Book a Discovery Call<span class="ar">&rarr;</span></a></p>
+      <p class="small" style="font-size:.94rem;margin-top:1.2rem">{e(ADDR)}</p>
+    </div>
+  </aside>
+</div></div></section>'''
+    return page('start-a-project','Start a Project | HIM&HIS Design, Cleveland',
+      'Tell us about your project. We take a limited number of commissions each year across Cleveland and its eastern suburbs.',
+      body, og_img='39', schema=crumbs(("Home","/"),("Start a project","/start-a-project/")))
+
+def thanks():
+    body=f'''{phdr('Received','Thank you.',
+      'It is with us. We read every enquiry properly rather than firing back something automatic, so give us two or three days.')}
+<section class="pad-b"><div class="wrap"><div class="narrow">
+  <h2 class="d3 rv" style="margin-bottom:1.2rem">What happens next</h2>
+  <div class="prose rv">
+    <p>If the scope looks like a fit, we will write back to book a Discovery Call — thirty minutes, by phone, no charge.
+       If it is not a fit, we will tell you that plainly and point you somewhere useful where we can.</p>
+    <p>In the meantime, the planning guide covers what renovations in these houses cost and how long they take.</p>
+  </div>
+  <p class="rv" style="margin-top:2.4rem"><a class="btn" href="/renovation-guide/">Read the planning guide<span class="ar">&rarr;</span></a></p>
+</div></div></section>'''
+    return page('thank-you','Enquiry Received — HIM&HIS Design',
+      'Thank you — your project enquiry has reached the studio. We reply within two to three business days.',
+      body, noindex=True)
+
+# ============================================================== JOURNAL
+POST_SLUG='the-gray-era-is-over'
+def journal_index():
+    body=f'''{phdr('Journal','Notes from the studio.',
+      'Materials, colour, and what it is really like to work on a house that was finished eighty years before you got there.')}
+<section class="pad-b"><div class="wrap"><div class="mid">
+  <a class="post rv" href="/journal/{POST_SLUG}/">
+    <div><span class="small" style="letter-spacing:.14em;text-transform:uppercase;font-size:.72rem">Colour</span></div>
+    <div><h3 class="d3">The gray era is over. Benjamin Moore&rsquo;s 2026 Color of the Year proves it.</h3>
+      <p class="small" style="margin-top:1rem;max-width:56ch">Silhouette is a rich espresso brown, and it is not a colour you use casually. Where it works, and where it will not.</p>
+      <p style="margin-top:1.4rem"><span class="tlink">Read<span class="ar">&rarr;</span></span></p></div>
+  </a>
+</div></div></section>
+{cta()}'''
+    return page('journal','The Journal | HIM&HIS Design, Cleveland',
+      'Notes on renovating older Cleveland homes — materials, colour, process, and what projects in these houses actually cost.',
+      body, cur='/journal/', og_img='16', schema=crumbs(("Home","/"),("Journal","/journal/")))
+
+POST_BODY = """Benjamin Moore named Silhouette — a rich espresso brown — as their 2026 Color of the Year. And for those of us who have been designing with depth and warmth for the past two years, this is not a surprise. It is a confirmation.
+The cool gray era is done. That decade-long stretch of greige walls, icy undertones, and safe neutrals has finally run its course. What is replacing it is not bold for the sake of bold. It is intentional. It is grounded. And Silhouette is the clearest signal yet that warmth, richness, and material honesty are leading the conversation now.
+But this is not a colour you use casually. Silhouette demands a plan.
+##Where silhouette works
+###On millwork and cabinetry
+Brown reads as a material before it reads as a colour. On a run of cabinetry or a built-in wall, it behaves the way stained wood behaves — it recedes and grounds at the same time. That is why it survives in a kitchen where a saturated blue or green would start to feel like a decision you made in 2026.
+###On walls in rooms meant for gathering
+Dining rooms, libraries, snugs. Rooms you use in the evening, under lamplight, where the depth does something for you rather than closing in on you.
+###Through materials, not just paint
+Leather, walnut, unlacquered brass, a wool rug with brown in the field. Silhouette is far more convincing when the paint is echoing something physical in the room rather than carrying the idea alone.
+##What to avoid
+North-facing rooms with a single small window. Rooms you only use in daylight. And any space where you are hoping the colour will do the work that furniture, lighting and layout have not done.
+##What works
+Warm whites rather than cool ones. Aged brass over polished chrome. Natural textures with some irregularity in them. And restraint — one commitment to the colour, made properly, rather than three half-commitments across a floor.
+##The bottom line
+Silhouette is not a trend colour. It is a recalibration. After years of playing it safe with cool neutrals, the design world is circling back to tones that have substance — colours that feel connected to real materials, real craftsmanship, and rooms that are meant to be lived in.
+But it requires intention. You need to think about what sits next to it, what light hits it, and which room deserves it. You cannot treat it like a background. It will not let you.
+This colour is a commitment. Treat it like one."""
+
+def post():
+    out=''
+    for ln in POST_BODY.split('\n'):
+        ln=ln.strip()
+        if not ln: continue
+        if ln.startswith('###'): out+=f'<h3>{e(ln[3:])}</h3>'
+        elif ln.startswith('##'): out+=f'<h2>{e(ln[2:])}</h2>'
+        else: out+=f'<p>{e(ln)}</p>'
+    sch={"@context":"https://schema.org","@type":"BlogPosting",
+         "headline":"The gray era is over. Benjamin Moore's 2026 Color of the Year proves it.",
+         "datePublished":"2026-04-16","dateModified":"2026-04-16",
+         "author":{"@type":"Person","name":"Robert Oriti"},
+         "publisher":{"@id":SITE+"/#business"},
+         "image":SITE+"/img/08-1600.jpg",
+         "mainEntityOfPage":f"{SITE}/journal/{POST_SLUG}/"}
+    body=f'''<section class="phdr"><div class="wrap"><div class="narrow">
+  <p class="eyebrow">Colour &nbsp;·&nbsp; April 2026</p>
+  <h1 class="d2">The gray era is over. Benjamin Moore&rsquo;s 2026 Color of the Year proves it.</h1>
+</div></div></section>
+<section class="pad-b"><div class="wrap">{img('08',"100vw")}</div></section>
+<section class="pad-b"><div class="wrap"><div class="narrow prose rv">{out}
+  <hr class="rule" style="margin:3.5rem 0 2rem">
+  <p class="small">Thinking about colour for a room you are about to renovate? That decision is easier to make inside a
+  plan than on its own. <a href="/services/renovation/">See how renovation projects run</a>, or
+  <a href="{BOOK}">start a project</a>.</p>
+</div></div></section>
+{cta()}'''
+    return page(f'journal/{POST_SLUG}',
+      "The Gray Era Is Over | HIM&HIS Design",
+      "Benjamin Moore named Silhouette its 2026 Color of the Year. A Cleveland designer on where a deep espresso brown works, and where it will not.",
+      body, cur='/journal/', og_img='08', schema=sch)
+
+# ============================================================== GUIDE
+def guide():
+    lp=C.LM['landingPage']
+    ps=[b['text'] for b in lp['blocks'] if b['type']=='paragraph'][:3]
+    lists=[b['text'] for b in lp['blocks'] if b['type']=='list'][:1]
+    li=''.join(f'<li style="margin-bottom:.7rem">{e(x)}</li>' for x in
+               (lists[0].split('\n') if lists else []) if x.strip())
+    body=f'''{phdr('Free download','The Cleveland Renovation Planning Guide.',
+      'What renovations in these houses cost, how long they take, and the nine decisions that drive your budget.')}
+<section class="pad-b"><div class="wrap"><div class="split wide-l" style="align-items:start">
+  <div class="rv">
+    <div class="prose">{''.join(f'<p class="lede" style="margin-bottom:1.2em">{e(p)}</p>' for p in ps[:1])}
+      {''.join(f'<p>{e(p)}</p>' for p in ps[1:3])}</div>
+    {f'<ul style="padding-left:1.1rem;margin-top:2rem">{li}</ul>' if li else ''}
+  </div>
+  <div class="rv"><div class="callout">
+    <h3 class="d4" style="margin-bottom:1.4rem">Send it to me</h3>
+    <form name="guide" method="POST" data-netlify="true" netlify-honeypot="bot-field" action="/thank-you-guide/">
+      <input type="hidden" name="form-name" value="guide">
+      <p style="display:none"><label>Leave blank <input name="bot-field"></label></p>
+      <div class="field"><label>First name <span class="req">*</span></label><input name="first" required></div>
+      <div class="field"><label>Email <span class="req">*</span></label><input type="email" name="email" required></div>
+      <div class="field"><label>Where is the house?</label>
+        <select name="area"><option value="">Please choose</option>
+        {''.join(f'<option>{e(n)}</option>' for _a,n in AREAS)}<option>Elsewhere in Greater Cleveland</option></select></div>
+      <button class="btn solid" type="submit">Send the guide<span class="ar">&rarr;</span></button>
+      <p class="small" style="margin-top:1.2rem;font-size:.8rem">{e(lp.get('privacyLine','One email with the guide. Unsubscribe whenever you like.'))}</p>
+    </form>
+  </div></div>
+</div></div></section>
+{cta()}'''
+    return page('renovation-guide', lp['titleTag'], lp['metaDescription'], body, og_img='24')
+
+def thanks_guide():
+    body=f'''{phdr('On its way','Check your inbox.',
+      'The guide is on its way to you. If it has not arrived in a few minutes, look in your promotions or spam folder.')}
+<section class="pad-b"><div class="wrap"><div class="narrow">
+  <p class="rv"><a class="btn" href="/work/">See the work<span class="ar">&rarr;</span></a></p>
+</div></div></section>'''
+    return page('thank-you-guide','Guide On Its Way — HIM&HIS Design',
+      'The Cleveland Renovation Planning Guide is on its way to your inbox. Check your promotions folder if it has not arrived.',
+      body, noindex=True)
+
+def notfound():
+    body=f'''{phdr('404','That page has moved.',
+      'It may have been renamed when we rebuilt the site. Everything below is a good place to pick up.')}
+<section class="pad-b"><div class="wrap"><div class="g g3" style="max-width:900px">
+  <a class="tlink" href="/work/">The work</a><a class="tlink" href="/services/">Services</a>
+  <a class="tlink" href="/faq/">Questions</a></div>
+  <p style="margin-top:2.4rem"><a class="btn" href="/">Back to the beginning<span class="ar">&rarr;</span></a></p>
+</div></section>'''
+    return page('404','Page Not Found — HIM&HIS Design',
+      'That page has moved or no longer exists. Browse the work, services and studio pages instead.',
+      body, noindex=True)
+
+# ============================================================== ASSETS
+def assets():
+    shutil.copytree('img', f'{OUT}/img', dirs_exist_ok=True)
+    shutil.copy('brand/logo.svg', f'{OUT}/img/logo.svg')
+    shutil.copytree('brand/fonts', f'{OUT}/fonts', dirs_exist_ok=True)
+    open(f'{OUT}/style.css','w').write(CSS)
+    open(f'{OUT}/site.js','w').write(JS)
+    # favicon: monogram-ish mark in brand colour
+    open(f'{OUT}/img/favicon.svg','w').write(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+      '<rect width="64" height="64" fill="#292A2E"/>'
+      '<text x="32" y="43" font-family="Georgia,serif" font-size="30" fill="#E1D6CA" '
+      'text-anchor="middle">H</text></svg>')
+    from PIL import Image, ImageDraw, ImageFont
+    ic=Image.new('RGB',(180,180),'#292A2E'); d=ImageDraw.Draw(ic)
+    try: f=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf',96)
+    except Exception: f=ImageFont.load_default()
+    d.text((90,88),'H',fill='#E1D6CA',anchor='mm',font=f)
+    ic.save(f'{OUT}/img/apple-touch-icon.png')
+
+    pages=['','work','services','about','process','journal','faq','start-a-project','renovation-guide'] \
+        + [f'work/{s}' for s in GALLERIES] \
+        + [f'services/{s}' for s in SVC_IMG] \
+        + [f'interior-design/{a}' for a,_ in AREAS] \
+        + [f'journal/{POST_SLUG}']
+    urls=''.join(f'<url><loc>{SITE}/{p+"/" if p else ""}</loc>'
+                 f'<changefreq>{"weekly" if p in ("","journal") else "monthly"}</changefreq>'
+                 f'<priority>{"1.0" if p=="" else "0.8" if "/" not in p else "0.6"}</priority></url>' for p in pages)
+    open(f'{OUT}/sitemap.xml','w').write(
+      f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>')
+    open(f'{OUT}/robots.txt','w').write(f"User-agent: *\nAllow: /\n\nSitemap: {SITE}/sitemap.xml\n")
+
+    # redirects from the old Squarespace URLs — preserves whatever equity exists
+    R=[('/home','/',301),('/portfolio-1','/work/',301),('/kitchen','/work/kitchens/',301),
+       ('/bathroom','/work/bathrooms/',301),('/bedroom','/work/bedrooms/',301),
+       ('/living','/work/living/',301),('/storefront','/work/commercial/',301),
+       ('/faqs-2','/faq/',301),('/work-with-us','/start-a-project/',301),
+       ('/contact','/start-a-project/',301),('/inquire','/start-a-project/',301),
+       ('/journal/benjamin-moores-2026-color-of-the-year',f'/journal/{POST_SLUG}/',301),
+       ('/journal/blog-post-title-two-t5my5-36bd4','/journal/',301),
+       ('/journal/blog-post-title-three-y3peb-6rc33','/journal/',301),
+       ('/journal/blog-post-title-four-lr658-fkl2z','/journal/',301)]
+    open(f'{OUT}/_redirects','w').write('\n'.join(f'{a}  {b}  {c}' for a,b,c in R)+'\n')
+    open(f'{OUT}/_headers','w').write(
+      "/*\n  X-Frame-Options: SAMEORIGIN\n  X-Content-Type-Options: nosniff\n"
+      "  Referrer-Policy: strict-origin-when-cross-origin\n"
+      "  Permissions-Policy: geolocation=(), microphone=(), camera=()\n"
+      "  Strict-Transport-Security: max-age=31536000; includeSubDomains\n"
+      "/img/*\n  Cache-Control: public, max-age=31536000, immutable\n"
+      "/style.css\n  Cache-Control: public, max-age=604800\n"
+      "/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n  Access-Control-Allow-Origin: *\n"
+      "/site.js\n  Cache-Control: public, max-age=604800\n")
+    open(f'{OUT}/netlify.toml','w').write(
+      '[build]\n  publish = "."\n\n[[redirects]]\n  from = "/*"\n  to = "/404.html"\n  status = 404\n')
+
+# ============================================================== RUN
+def main():
+    if os.path.exists(OUT): shutil.rmtree(OUT)
+    os.makedirs(OUT)
+    n=0
+    write('', home()); n+=1
+    write('work', work_index()); n+=1
+    for s,g in GALLERIES.items(): write(f'work/{s}', gallery(s,g)); n+=1
+    write('services', services_hub()); n+=1
+    for sid,nm in [('design-consulting','Design Consulting'),('renovation','Renovation'),
+                   ('new-construction','New Construction')]:
+        write(f'services/{sid}', service_detail(sid,nm)); n+=1
+    write('about', about()); n+=1
+    write('process', process()); n+=1
+    for aid,nm in AREAS_WEST: write(f'interior-design/{aid}', area_west(aid,nm)); n+=1
+    for aid,nm in AREAS_EAST: write(f'interior-design/{aid}', area(aid,nm)); n+=1
+    write('faq', faq()); n+=1
+    write('start-a-project', start()); n+=1
+    write('thank-you', thanks()); n+=1
+    write('journal', journal_index()); n+=1
+    write(f'journal/{POST_SLUG}', post()); n+=1
+    write('renovation-guide', guide()); n+=1
+    write('thank-you-guide', thanks_guide()); n+=1
+    open(f'{OUT}/404.html','w').write(notfound()); n+=1
+    assets()
+    if C.DROPPED:
+        print('  omitted (unresolved blanks):')
+        for pid,lab in C.DROPPED: print(f'    · {pid} — {lab}')
+    print(f'built {n} pages')
+    tot=sum(os.path.getsize(os.path.join(r,f)) for r,_,fs in os.walk(OUT) for f in fs)
+    print(f'dist size: {tot/1024/1024:.1f} MB')
+
+if __name__=='__main__': main()
+
+"""Thin accessors over the approved copy JSON, so pages never hard-code prose."""
+import json, re
+
+D='/home/claude/hh-audit/data/'
+CORE={p['id']:p for p in json.load(open(D+'core-pages.json'))['pages']}
+AREA={p['id']:p for p in json.load(open(D+'area-pages.json'))['pages']}
+INQ =json.load(open(D+'inquiry-faq.json'))
+LM  =json.load(open(D+'lead-magnet.json'))
+
+
+# --- national framing -------------------------------------------------------
+# The approved copy was written when the practice was positioned as east-side only.
+# These rewrites keep the local specificity (it still earns local search) while
+# removing the phrasing that reads as a *limit*. Applied at load, so every page
+# and both schema blocks stay consistent.
+REWRITES = [
+ ("Our clients are homeowners on Cleveland's east side and across Greater Cleveland \u2014",
+  "Our clients are homeowners across Greater Cleveland \u2014"),
+ ("Our clients are homeowners on Cleveland's east side and across Greater Cleveland —",
+  "Our clients are homeowners across Greater Cleveland —"),
+ ("Kitchens, living rooms, bedrooms, and baths across Cleveland's east side.",
+  "Kitchens, living rooms, bedrooms and baths, in Cleveland and further afield."),
+ ("You are building a new home in Greater Cleveland or on the east side, and you want",
+  "You are building a new home in Greater Cleveland or further afield, and you want"),
+ ("working in Shaker Heights, Cleveland Heights, Chagrin Falls, Gates Mills, Hunting Valley, Bratenahl, or the surrounding east side. We work across Greater Cleveland and will travel further for the right project; travel is billed to the project.",
+  "working in Shaker Heights, Cleveland Heights, Chagrin Falls, Gates Mills, Hunting Valley or Bratenahl. We also work well outside Ohio \u2014 Florida, the Great Lakes, the Northeast and the Mountain West \u2014 and travel is written into the engagement."),
+ ("We work throughout Greater Cleveland, with much of our work on the east side \u2014",
+  "Much of our work is in Greater Cleveland \u2014"),
+ ("We work throughout Greater Cleveland and the east side \u2014",
+  "Much of our work is in Greater Cleveland \u2014"),
+ ("We work throughout Greater Cleveland and regularly on the east side \u2014",
+  "Much of our work is in Greater Cleveland \u2014"),
+ ("We will travel anywhere for the right project. Travel is billed to the project and agreed with you before anything is booked, so it is never a line item that appears after the fact.",
+  "We also work well outside Ohio, usually where a client keeps a second house \u2014 Florida, the Great Lakes, the Northeast and the Mountain West. Travel is agreed with you and written into the engagement before anything is booked, so it is never a line item that appears after the fact."),
+ ("Architectural review on the east side \u2014",
+  "Architectural review in the eastern suburbs \u2014"),
+ ("planning a renovation of a significant older home on the east side, or a new build,",
+  "planning a renovation of a significant older home, or a new build,"),
+]
+
+# --- trimming a verbal tic ---------------------------------------------------
+# "actually" appeared 14 times across the site. Kept where it earns the emphasis
+# (what things cost; existing conditions vs photographs; where everyone ends up),
+# rewritten everywhere else.
+REWRITES += [
+ ("Interiors built for the way you actually live.",
+  "The decisions made well, once."),
+ ("Residential interior design in Cleveland. Consulting, renovation, and new construction \u2014 for homeowners who want the decisions made well, once.",
+  "A residential interior design studio in Cleveland. Consulting, renovation and new construction, for houses here and across the country."),
+ ("Questionnaires, meetings, and brainstorming sessions early in the process tell us how you and your family actually live.",
+  "Questionnaires, meetings and working sessions early on tell us how you and your family use a house."),
+ ("Questionnaires, meetings, and brainstorming sessions about how you actually live \u2014 because on a new build there is no existing house to argue with, and the brief has to come from somewhere real.",
+  "Questionnaires, meetings and working sessions about how you live \u2014 because on a new build there is no existing house to argue with, and the brief has to come from somewhere real."),
+ ("Questionnaires, working meetings, and brainstorming sessions cover you, your family, and the way you actually like to live.",
+  "Questionnaires, working meetings and sessions with us cover you, your family, and how you like to live."),
+ ("It is set by scope rather than by the hour, and we quote it after the Discovery Call, when we know what the project actually is.",
+  "It is set by scope rather than by the hour, and we quote it after the Discovery Call, once we know what the project is."),
+ ("Design fees are scope-based rather than hourly guesswork, and we quote them after that call, once we know what the house actually needs.",
+  "Design fees are scope-based rather than hourly guesswork, and we quote them after that call, once we know what the house needs."),
+ ("We may be able to develop a customized package of services built around what you are actually trying to accomplish.",
+  "We may be able to build a package of services around what you are trying to accomplish."),
+ ("what stays, what goes, and what the room is actually for.",
+  "what stays, what goes, and what the room is for."),
+ ("The retainer, and what it actually buys.", "The retainer, and what it buys."),
+ ("what buyers actually respond to and what they walk away from",
+  "what buyers respond to and what they walk away from"),
+ ("It is circulation, zoning of the plan, and which rooms actually get used.",
+  "It is circulation, zoning of the plan, and which rooms earn their keep."),
+ ("Working in Forest Hill means knowing which house you are actually in.",
+  "Working in Forest Hill means knowing which house you are standing in."),
+ ("Fees, minimums, timelines, historic district review, and what actually happens on a Discovery Call.",
+  "Fees, minimums, timelines, historic district review, and what happens on a Discovery Call."),
+ ("Still deciding? The FAQ covers fees, minimums, timelines, and what actually happens on a Discovery Call.",
+  "Still deciding? The FAQ covers fees, minimums, timelines, and what happens on a Discovery Call."),
+ ("how long architectural review actually takes", "how long architectural review takes"),
+ ("How a renovation budget is actually built \u2014",
+  "How a renovation budget is built \u2014"),
+ ("what the ten-to-fourteen-month arc of a renovation actually looks like",
+  "what the ten-to-fourteen-month arc of a renovation looks like"),
+]
+
+REWRITES += [
+ ("A calendar that is actually protected", "A calendar that is protected"),
+ ("What a Shaker Heights project actually involves", "What a Shaker Heights project involves"),
+ ("What the houses actually need", "What these houses need"),
+ ("Which room everyone actually ends up in", "Which room everyone ends up in"),
+ ("what work on old Cleveland houses actually involves", "what work on old Cleveland houses involves"),
+ ("What renovations in these houses actually cost, how long they take,",
+  "What renovations in these houses cost, how long they take,"),
+]
+
+# --- trade pricing removed at the client's request ---------------------------
+# The claim ran through 12 pages. Where it was the only point of a sentence the
+# sentence goes; where it was one reason among several, the remaining reasons
+# carry it. Two FAQ questions existed solely to answer it and are dropped in
+# DROP_QUESTIONS below.
+REWRITES += [
+ # homepage benefit — replaced rather than deleted, or the 2x2 grid breaks
+ ("Trade access, not retail", "Everything handled, through installation"),
+ ("We buy across dozens of furniture lines at trade pricing and pass the discount through. Our clients do not pay retail on those lines.",
+  "We place every order, and it lands at a receiving warehouse to be inspected and held. Your house is installed in one go rather than arriving as a year of boxes."),
+ # service pages
+ ("Trade pricing across dozens of furniture lines, passed to you. Our clients do not pay retail on those lines. Ordering,",
+  "Ordering,"),
+ ("Trade pricing across dozens of furniture lines, passed to you. We place every order ourselves and everything lands at our receiving warehouse, Delivery by",
+  "We place every order ourselves and everything lands at our receiving warehouse, Delivery by"),
+ ("Every item named, priced, and scheduled. Trade pricing applied. Long-lead items ordered first.",
+  "Every item named, priced and scheduled. Long-lead items ordered first."),
+ ("Sourcing direction, including where our trade accounts would apply if you moved to a full engagement",
+  "Sourcing direction \u2014 where to look, and what to avoid"),
+ ("No. We procure all furnishings for our projects. Placing the orders ourselves is how we hold trade pricing across dozens of lines, and how we manage freight, damage claims, receiving, and delivery scheduling \u2014 which is most of the",
+  "No. We procure all furnishings for our projects. Placing the orders ourselves is how we manage freight, damage claims, receiving and delivery scheduling \u2014 which is most of the"),
+ # area pages
+ ("We hold trade accounts across dozens of furniture lines and pass the trade discount through to you. We will recommend contractors",
+  "We will recommend contractors"),
+ ("We hold trade accounts across dozens of furniture lines and pass those discounts through. We will recommend contractors",
+  "We will recommend contractors"),
+ ("We carry trade accounts across dozens of furniture lines and pass those discounts to you. For construction, we will recommend contractors",
+  "For construction, we will recommend contractors"),
+ ("We hold trade accounts across dozens of furniture lines and pass those discounts to you. We will recommend contractors",
+  "We will recommend contractors"),
+ ("We hold trade accounts across dozens of furniture lines, and the trade discount is passed to you \u2014 on a house of this size that is not a rounding error. We will recommend contractors",
+  "We will recommend contractors"),
+ ("We hold trade accounts across dozens of furniture lines and pass those discounts through to you. On construction, we will recommend contractors",
+  "On construction, we will recommend contractors"),
+ # guide landing page
+ ("the total project cost we start at, and how trade discounts change your furnishing budget",
+  "and the total project cost we start at"),
+]
+
+# FAQ entries that exist only to answer the trade question
+DROP_QUESTIONS = {"Do you give discounts?"}
+
+REWRITES += [
+ # FAQ — sourcing answer keeps the single-party-accountability argument
+ ("We specify from the trade lines we hold accounts with, of which there are dozens, and we pass those discounts along where applicable \u2014 our clients do not pay retail on those lines. Everything is presented",
+  "We specify the furnishings and present everything"),
+ ("Everything is presented for your approval before it is purchased, so nothing arrives that you have not seen and agreed to.",
+  "Everything is presented for your approval before it is purchased, so nothing arrives that you have not seen and agreed to."),
+ # process page
+ ("Then we buy. Every furnishing in the project is procured by us \u2014 clients do not place orders. One of the benefits of working with H&H is that we pass along trade discounts on furniture where applicable; we use dozens of lines, and our clients do not pay retail pricing on those lines.",
+  "Then we buy. Every furnishing in the project is procured by us \u2014 clients do not place orders. One party ordering means one party tracking lead times, one party accountable when a piece arrives damaged, and one schedule everything is working toward."),
+ ("What you get: trade pricing, a complete specification, and orders placed in the right sequence.",
+  "What you get: a complete specification, and orders placed in the right sequence."),
+ ("Furniture and finish specifications with trade samples prepared by HIM&HIS Design for a Cleveland project",
+  "Furniture and finish specifications with material samples prepared by HIM&HIS Design for a Cleveland project"),
+ # services hub
+ ("We develop the concept, specify every finish and fixture, source the furniture at trade pricing, and coordinate with your contractor",
+  "We develop the concept, specify every finish and fixture, source the furniture, and coordinate with your contractor"),
+ # renovation page (the source has a line break the earlier pass missed)
+ ("Trade pricing across dozens of furniture lines, passed to you. Our clients do not pay retail on those lines.\nOrdering, tracking, and freight management",
+  "Ordering, tracking and freight management"),
+]
+
+# Q&A pairs that exist only to answer the trade question
+DROP_BLOCKS = {
+ "Do we pay retail on furniture?",
+ "No. We hold trade accounts across dozens of furniture lines and pass those discounts along where applicable.",
+ "Do we get the trade discount on a consultation?",
+ "Trade pricing across our furniture lines applies to purchases we place on your behalf, which is part of a full-service engagement. A consultation gives you the direction and the specifications; it does not include procurement.",
+}
+
+def _apply(obj):
+    if isinstance(obj,str):
+        for a,bb in REWRITES:
+            a=a.encode().decode('unicode_escape') if '\\u' in a else a
+            bb=bb.encode().decode('unicode_escape') if '\\u' in bb else bb
+            obj=obj.replace(a,bb)
+        return obj
+    if isinstance(obj,list): return [_apply(x) for x in obj]
+    if isinstance(obj,dict): return {k:_apply(v) for k,v in obj.items()}
+    return obj
+
+CORE={k:_apply(v) for k,v in CORE.items()}
+AREA={k:_apply(v) for k,v in AREA.items()}
+INQ =_apply(INQ)
+LM  =_apply(LM)
+
+DROPPED=[]
+def blocks(pid, keep_tokens=False):
+    bl=(CORE.get(pid) or AREA.get(pid))['blocks']
+    if keep_tokens: return bl
+    out=[]
+    for b in bl:
+        if '[[' in b.get('text',''):
+            DROPPED.append((pid, b['label']))      # reported at build time
+            continue
+        if b.get('text','').strip() in DROP_BLOCKS:
+            continue
+        out.append(b)
+    return out
+
+def by_label(pid, needle, first=True, kind=None):
+    """Fetch block text whose label contains `needle` (case-insensitive)."""
+    out=[]
+    for b in blocks(pid):
+        if kind and b['type']!=kind: continue
+        if needle.lower() in b['label'].lower():
+            out.append(b['text'])
+    if first: return out[0] if out else ''
+    return out
+
+def after(pid, needle, n=3, kind='paragraph'):
+    """The next `n` blocks of `kind` following the block matching `needle`."""
+    bl=blocks(pid); out=[]; hit=False
+    for b in bl:
+        if not hit:
+            if needle.lower() in b['label'].lower(): hit=True
+            continue
+        if b['type']=='heading2' and out: break
+        if b['type']==kind: out.append(b['text'])
+        if len(out)>=n: break
+    return out
+
+def paras(pid, needle, n=4):
+    return after(pid, needle, n, 'paragraph')
+
+def seo(pid):
+    p=CORE.get(pid) or AREA.get(pid)
+    return p['titleTag'], p['metaDescription'], p['h1']
+
+def area_body(pid):
+    """Area pages: ordered (heading, [paragraphs]) sections, buttons dropped."""
+    secs=[]; cur=None
+    for b in blocks(pid):
+        if b['type']=='heading2':
+            cur={'h':b['text'],'p':[]}; secs.append(cur)
+        elif b['type']=='paragraph':
+            if cur is None: cur={'h':None,'p':[]}; secs.append(cur)
+            cur['p'].append(b['text'])
+    return secs
+
+def faq_questions():
+    qs=[q for q in INQ['faq']['questions'] if q['q'] not in DROP_QUESTIONS]
+    for i,q in enumerate(qs,1): q['n']=i
+    return qs
+
+def form_fields():
+    return INQ['form']['fields']
+
+def clean(t):
+    return re.sub(r'\s+',' ',t or '').strip()
+
+{
+  "pages": [
+    {
+      "id": "lakewood",
+      "name": "Lakewood",
+      "slug": "lakewood",
+      "titleTag": "Lakewood Interior Design & Renovation | HIM&HIS",
+      "titleTagChars": 47,
+      "metaDescription": "Interior design and renovation for Lakewood homes. Cleveland Doubles, Clifton Park, Birdtown, plaster and back kitchens, and where local review applies.",
+      "metaChars": 152,
+      "h1": "Interior Design and Renovation in Lakewood",
+      "lede": [
+        "There is a particular kind of Lakewood morning: light through the front room of a house built around 1912, the porch still cool, the street already awake. Most of this city went up in one long breath between the turn of the century and the late 1920s, and it stayed. More than fifty thousand people live on five and a half square miles of land here, on streets where the houses were set close together.",
+        "We design homes here that look gathered rather than decorated. A Lakewood house arrives with a past already in it — wide oak trim, plaster, a built-in buffet somebody chose in 1915. The work is to add to that slowly rather than clear it away, so the rooms read as though they were collected by the people living in them."
+      ],
+      "sections": [
+        {
+          "h": "The houses Lakewood actually has",
+          "p": [
+            "Lakewood became a village in 1889 and a city in 1911, and the streetcar lines that arrived between 1893 and 1916 are why the housing stock looks the way it does — whole streets laid out and filled within a decade. What repeats is the Cleveland Double: two to two-and-a-half storeys, two front doors, near-identical living floors stacked one above the other. Colonial Revival, Craftsman and Tudor Revival sit on the same blocks.",
+            "It is not uniform, though. Birdtown, eight streets built in the 1890s for National Carbon Company workers, went on the National Register in 2006. Clifton Park, at the north-west corner where the land meets the lake and the river valley, follows a plan by the landscape architect Ernest W. Bowditch — half a square mile of winding streets, its lakefront houses built between 1900 and 1915 in Neoclassical, Georgian and Renaissance Revival. The section north of Clifton Boulevard was listed in 1974. Downtown Lakewood, 105 buildings, was listed in December 2020."
+          ]
+        },
+        {
+          "h": "Where review applies, and where it does not",
+          "p": [
+            "Lakewood has had a historic preservation ordinance since 2009 — Chapter 1134 of the Planning and Zoning Code — and it works by designation rather than blanket coverage. Buildings and districts are nominated, and the Heritage Advisory Board oversees that programme and reviews changes to what carries a designation. If your home is on that list, a Certificate of Appropriateness comes before most exterior work: facades, windows, doors, roofing, additions, new construction.",
+            "Painting and landscaping are exempt, as are certain administratively approved repairs — gutters replaced in the same material, re-roofing to match, non-destructive storm windows, a resurfaced driveway. If the city does not act within sixty days, the certificate is deemed issued. Most Lakewood houses are not designated and will never see a board; National Register listing on its own does not restrict a private owner. Lakewood also takes part in the Heritage Home Program, so a home fifty years or older can draw on technical advice and a fixed-rate rehabilitation loan. We have worked with architectural review boards across northeast Ohio, and we establish which of this touches your address in the first week, not the fourth month."
+          ]
+        },
+        {
+          "h": "What the work involves here",
+          "p": [
+            "The constraints repeat because the houses were built the same way. Plaster over lath that will not tolerate a casual demolition schedule. A kitchen at the back, small, away from the light, because that is where kitchens went in 1915. Radiator lines running exactly where an island wants to sit. A third floor framed as attic space and now wanted as a primary suite.",
+            "Then the lots. Lakewood is dense by design, and a narrow side yard changes the practical business of building — where the dumpster stands, how cabinetry gets in, what an addition can honestly be. Doubles coming back to single-family living need their two kitchens and two stair runs resolved first."
+          ]
+        },
+        {
+          "h": "Working with us",
+          "p": [
+            "Our studio and client meeting space is at 5900 Detroit Avenue in Cleveland, a few miles east on the same street. Everything starts with a free thirty-minute Discovery Call by phone. A $5,000 retainer then holds your place and credits against the final invoice, and design fees are quoted to the scope once we know what the house needs.",
+            "We book eight to twelve weeks out, and a renovation of real scope runs four to six months of design and six to eight of construction. Our minimum is a total project cost of $100,000, with kitchens from $125,000 and whole-home work from $350,000 — project figures, not our fees. Many of these homes come back to us a few years later for the next room."
+          ]
+        }
+      ],
+      "estMinutes": 30
+    },
+    {
+      "id": "rocky-river",
+      "name": "Rocky River",
+      "slug": "rocky-river",
+      "titleTag": "Rocky River Interior Design & Renovation | HIM&HIS",
+      "titleTagChars": 50,
+      "metaDescription": "Interior design and renovation for Rocky River homes. 1920s houses, bluff and ravine lots, lake light, and the coastal erosion permit on the shore.",
+      "metaChars": 147,
+      "h1": "Interior Design and Renovation in Rocky River",
+      "lede": [
+        "Rocky River is shaped by two edges: the lake to the north and the gorge that separates it from Lakewood to the east. You feel both indoors. North-facing rooms take a flat silver light off the water that changes by the hour, and houses along the valley sit among mature trees with the ground falling away behind them. It is a small city, under five square miles, and it never had the industry to interrupt itself.",
+        "The homes we like best here have been added to by more than one family. A 1920s colonial that gained a sunroom. A bookcase built for someone's father. A rug that came out of a grandmother's dining room. We design toward that — rooms that look gathered over years rather than delivered in a single week, layered with things that came from somewhere."
+      ],
+      "sections": [
+        {
+          "h": "How Rocky River was built",
+          "p": [
+            "The land was part of Rockport Township from 1819. Rocky River became a hamlet in 1891, a village in 1903 and a city in 1930, and it stayed largely rural until the early 1920s, when suburban development began in earnest — greenhouses and truck farms were still working here into the 1940s. That timing is written into the housing. There is a core of 1920s and 1930s houses, and then wave after wave of post-war building around it.",
+            "The landmarks give the dates plainly. The Detroit–Rocky River Bridge opened in 1910 at seven hundred feet, the longest unreinforced concrete arch in the world at the time. Old Town Hall dates to 1909, the clock tower to 1912, the Westlake Hotel to 1925, the Beachcliff Theatre to 1937. The Cowan Pottery Studio worked here between 1920 and 1931, and the railway depot built for the Nickel Plate in 1882 is still standing and still in use."
+          ]
+        },
+        {
+          "h": "The lakefront rule, and what else to check early",
+          "p": [
+            "If a property sits on the Lake Erie shore, there is a layer of approval that has nothing to do with architecture. Under Ohio Revised Code 1506.07 the Director of Natural Resources identifies coastal erosion areas along the lake, and inside one a permit from the Director is required before a permanent structure is erected, constructed or redeveloped. The Director has thirty days on a complete application to approve it, deny it with reasons, or ask for modifications.",
+            "Away from the bluff the questions are simpler but still worth asking on day one: what the building department will want, whether anything on the parcel carries a designation, and how the calendar absorbs it. We have worked with architectural review boards across northeast Ohio, and approvals go into the design programme rather than arriving as a surprise. Rocky River also participates in the Heritage Home Program, so a home fifty years or older can draw on technical advice and a fixed-rate rehabilitation loan."
+          ]
+        },
+        {
+          "h": "What we run into inside",
+          "p": [
+            "The 1920s and 1930s houses bring the familiar things: plaster, original wood windows worth repairing, a kitchen tucked at the back with one small window, radiators, a stair never meant to carry a laundry basket. The post-war ranches and split levels bring the opposite problem — plenty of footprint, cut into too many small rooms, with the best view pointed away from where anyone actually sits.",
+            "Ravine and bluff lots add their own arithmetic: access for materials, what a foundation can do near a slope, how much glass a north elevation can carry before a February evening turns unpleasant. Lake weather is a material decision here, not a mood. It shapes window specification, exterior finishes and how a room holds its heat."
+          ]
+        },
+        {
+          "h": "How we work",
+          "p": [
+            "Start with the free thirty-minute Discovery Call by phone. If you want direction without committing to a full project, the $450 design consultation runs two hours, usually booked within a fortnight, and you receive written notes and recommendations afterwards. Full engagements begin with a $5,000 retainer, credited against your final invoice.",
+            "We procure every furnishing ourselves rather than handing you a shopping list. Goods go to Delivery by the Falls to be received, inspected and held until installation day. Your contractor holds their contract directly with you, and we are on site every other week while the work is running. Our minimum is a total project cost of $100,000 — a figure for the whole job, not our fee. Our studio is at 5900 Detroit Avenue, at the Cleveland end of the same Detroit Road."
+          ]
+        }
+      ],
+      "estMinutes": 30
+    },
+    {
+      "id": "bay-village",
+      "name": "Bay Village",
+      "slug": "bay-village",
+      "titleTag": "Bay Village Interior Design & Renovation | HIM&HIS",
+      "titleTagChars": 50,
+      "metaDescription": "Interior design and renovation for Bay Village homes. Post-war ranches and Capes, lakefront building, the ODNR coastal erosion permit, and warmth built in.",
+      "metaChars": 155,
+      "h1": "Interior Design and Renovation in Bay Village",
+      "lede": [
+        "Bay Village ends at the water. Streets run north off Lake Road and stop at the bluff, and that geography sets the terms for everything — which rooms get the long view, which elevations take the weather, where a home wants its glass and where it wants a wall. Joseph and Lydia Cahoon arrived here in October 1810 and built Rose Hill in 1818 out of timber milled on their own land. The house is still standing in Cahoon Memorial Park.",
+        "Almost everything around it is far newer, and that is the interesting part of the brief. A post-war home in Bay Village usually has good bones and very little inherited character, which means the warmth has to be built in — old wood, brass with wear on it, a table that has been somewhere before. A home that looks gathered rather than decorated does not require an old house. It requires patience and a plan."
+      ],
+      "sections": [
+        {
+          "h": "A city built mostly after the war",
+          "p": [
+            "The population figures tell it plainly. Bay Village had roughly 450 residents in 1910 and 3,700 in 1940. It incorporated as a village in 1903, became a city in 1950 with 6,917 people, and counted 16,163 in the 2020 census. The great majority of the housing followed that curve, filling in from the 1930s onward across four and a half square miles of land.",
+            "What you get is a mix. Craftsman, Tudor and colonial houses from the earlier decades, then Cape Cods, ranches and split levels through the 1950s and 1960s, larger houses along the lake, and newer construction filling in since. Cahoon Memorial Park came from Ida Cahoon's 1917 bequest of the family home and 115 acres. The Huntington Reservation, the Lake Erie Nature and Science Center and BAYarts hold the waterfront to the west."
+          ]
+        },
+        {
+          "h": "Building near the bluff",
+          "p": [
+            "Lakefront work in Ohio carries a state permit that has nothing to do with taste. Under Ohio Revised Code 1506.07 the Director of Natural Resources identifies coastal erosion areas along Lake Erie, and inside one a permit from the Director is required before a permanent structure is erected, constructed or redeveloped. The Director has thirty days on a complete application to approve it, deny it with reasons, or request modifications.",
+            "In practice, approval turns on the site being protected by an erosion control measure the Director has approved, or on the structure being movable and set as far landward as zoning allows. Structures already permitted before the rules took effect, and property not adjacent to the lake, sit outside it. On a lakefront addition that is a real scheduling item and it belongs in the programme at the start. We have worked with architectural review boards across northeast Ohio, and we plan around approvals rather than hoping about them."
+          ]
+        },
+        {
+          "h": "What a Bay Village project actually asks for",
+          "p": [
+            "A 1958 ranch is a different brief from a 1912 double. Ceilings sit lower, plans are compartmentalised, and the pleasure of the house is often locked behind a wall between the kitchen and the room with the view. Opening that up is structural work rather than decorating, and it begins with knowing what is bearing and where the ductwork runs.",
+            "The other half of the job is character. These homes were built plainly, so depth has to be introduced: real materials, joinery with some weight to it, antique and vintage pieces set among new ones so that nothing looks bought on the same afternoon. Anything fifty years or older here can also draw on the Heritage Home Program, which Bay Village takes part in — technical advice and a fixed-rate rehabilitation loan."
+          ]
+        },
+        {
+          "h": "Working together",
+          "p": [
+            "New construction is a genuine part of the work in Bay Village, on lakefront and infill lots both. A new build runs twelve to eighteen months and starts at $1.5M in total project cost. Renovations begin at a $100,000 total project minimum, with full-home work generally from $350,000. Those are project figures — construction, cabinetry, materials, furnishings — not our design fees, which are quoted to the scope.",
+            "The first step is a free thirty-minute Discovery Call by phone. From there, engagements begin with a $5,000 retainer credited against the final invoice, and we book eight to twelve weeks ahead of design starting. Your contractor contracts directly with you. We visit the site every other week during construction, and we would rather be the studio you call again in five years than the one that finished and disappeared."
+          ]
+        }
+      ],
+      "estMinutes": 30
+    },
+    {
+      "id": "ohio-city",
+      "name": "Ohio City",
+      "slug": "ohio-city",
+      "titleTag": "Ohio City Interior Design & Renovation | HIM&HIS",
+      "titleTagChars": 48,
+      "metaDescription": "Interior design and renovation for Ohio City homes. Italianate and Queen Anne stock, and Landmarks Commission review inside the local historic district.",
+      "metaChars": 152,
+      "h1": "Interior Design and Renovation in Ohio City",
+      "lede": [
+        "Ohio City reads as a nineteenth-century neighbourhood because it is one. Brick and frame houses stand shoulder to shoulder on streets laid out before the Civil War, the West Side Market has been trading from its 1912 building for more than a century, and the place still has the density and mixed grain of a town that was once its own city. It was, briefly. Ohio City incorporated on 3 March 1836, two days before Cleveland, and was annexed on 5 June 1854.",
+        "Homes here already carry their history in the fabric — the stair newel, the pocket doors, the plaster arch between two front rooms. The work we care about adds to that patiently, so what you end up with looks collected rather than installed. Old and new in the same room, and nothing that pretends the house began the day you bought it."
+      ],
+      "sections": [
+        {
+          "h": "The neighbourhood's building stock",
+          "p": [
+            "The houses came with the people who worked the docks, mills and factories — arrivals from New England, Germany, Hungary and Ireland through the late 1800s and early 1900s. What survives is a Victorian neighbourhood: Italianate and Queen Anne frame houses, Second Empire roofs, brick terraces, and along Franklin Boulevard a run of substantial nineteenth-century mansions, Franklin Castle among them. Carnegie West Library and St Ignatius anchor their corners.",
+            "Ohio City was also one of the first Cleveland neighbourhoods rescued deliberately. The Ohio City Redevelopment Association formed in 1968, and between 1963 and 1978 more than a hundred structures were rehabilitated at a cost of around thirty million dollars. What you are buying into today is largely the result of that work."
+          ]
+        },
+        {
+          "h": "Design review is real here",
+          "p": [
+            "This is the part that catches people. The Ohio City Preservation District was listed on the National Register on 9 October 1974, with an expansion listed on 25 May 1989. More consequentially for a renovation, Cleveland City Council designated Ohio City a local landmark historic district in 2005 and expanded it in 2007. The district covers mostly the area north of Lorain Avenue, with a few streets south of Lorain and some along Franklin at the eastern edge of Detroit–Shoreway. Market Square is separately designated. Cleveland has twenty-nine locally designated historic districts.",
+            "Inside a designated district, Chapter 161 of the city code requires a Certificate of Appropriateness before any environmental change — alteration, demolition, removal or construction. An application to the Department of Building and Housing for a permit is automatically treated as a Certificate application and forwarded to the Landmarks Commission within seven days, so the review happens whether or not you went looking for it. Ordinary maintenance or repair that does not change design, material, colour or outer appearance is exempt, and most interior work sits outside review, with windows and egress doors the notable exceptions.",
+            "Procedurally, most cases go first to the local Design Review Advisory Committee — there is one for Historic Ohio City — which measures it against the published Design Standards and Guidelines. The eleven-member Landmarks Commission then issues the certificate, meeting roughly every two weeks in the morning. We have worked with architectural review boards across northeast Ohio, and the review calendar goes into the schedule at the beginning so it sits inside the timeline rather than on top of it."
+          ]
+        },
+        {
+          "h": "Working on a house this old",
+          "p": [
+            "Expect plaster over lath, original wood windows the guidelines would rather see repaired than replaced, and a kitchen at the back of the house where nineteenth-century kitchens went. Expect radiators, a narrow deep lot, a neighbouring wall a few feet away and no driveway to stage materials on.",
+            "None of that is discouraging. It is the reason the neighbourhood looks the way it does. It does mean sequence matters — mechanical and envelope decisions before finish decisions, and exterior proposals drawn to a standard the committee can read the first time."
+          ]
+        },
+        {
+          "h": "What working with us looks like",
+          "p": [
+            "Our studio and client meeting space is at 5900 Detroit Avenue, a short run north-west of the Market. Projects begin with a free thirty-minute Discovery Call by phone. There is also a $450 two-hour design consultation with written notes afterwards, if you want direction before a larger commitment.",
+            "Our minimum is a total project cost of $100,000, with kitchens from $125,000 and full-home renovations from $350,000 — whole-project figures, not design fees. A $5,000 retainer books the calendar and credits against your final invoice. Design runs four to six months, construction six to eight, and we are on site every other week."
+          ]
+        }
+      ],
+      "estMinutes": 30
+    },
+    {
+      "id": "detroit-shoreway",
+      "name": "Detroit–Shoreway",
+      "slug": "detroit-shoreway",
+      "titleTag": "Detroit-Shoreway Interior Design | HIM&HIS Design",
+      "titleTagChars": 49,
+      "metaDescription": "Our own neighbourhood. Interior design and renovation in Detroit-Shoreway and Gordon Square, from our studio at 5900 Detroit Avenue. Doubles and cottages.",
+      "metaChars": 154,
+      "h1": "Interior Design and Renovation in Detroit–Shoreway",
+      "lede": [
+        "This is our own street. HIM&HIS works out of 5900 Detroit Avenue, a few blocks east of Gordon Square, which makes Detroit–Shoreway the one neighbourhood where we are not visiting. We are neighbours. We know which corners hold the afternoon light, which blocks fill with people on a theatre night, and what it is to live with a hundred-year-old frame house through a Cleveland February.",
+        "It is also a neighbourhood that rewards the way we like to work. These houses were built plainly and well for people who worked nearby, and they take beautifully to being layered — old wood, brass with some wear on it, something that came from somewhere set against something new. Homes that look gathered rather than decorated. Less a style than an honest reading of what is already in the building."
+      ],
+      "sections": [
+        {
+          "h": "How the neighbourhood got its houses",
+          "p": [
+            "The area was part of Brooklyn Township from 1818 and came into Cleveland largely with the annexation of Ohio City on 5 June 1854. A streetcar ran the length of Detroit Avenue from 1863 and the housing followed it. Germans settled near West 76th from around 1830. Irish families filled the blocks between West 45th and West 65th and built St Colman's in 1880. Italians and Romanians arrived in the early 1900s, and Our Lady of Mount Carmel went up in 1926.",
+            "Industry along the lakefront pushed the population to 41,000 by 1920. It fell to 20,741 by 1980 after the post-war years and the completion of I-90 in 1978. The Detroit Shoreway Community Development Organization started work on the commercial corridor in 1973. The Gordon Square Theatre opened in 1911 and the Gordon Square Arcade in 1921 — a full city block, and the largest construction project on the West Side when it opened."
+          ]
+        },
+        {
+          "h": "Gordon Square is a designated district",
+          "p": [
+            "Gordon Square is one of Cleveland's twenty-nine locally designated historic districts, and the Franklin–West Clinton district sits at the neighbourhood's eastern edge. Inside a designated district, Chapter 161 of the city code requires a Certificate of Appropriateness before any environmental change — alteration, demolition, removal or construction. An application to the Department of Building and Housing for a permit is automatically treated as a Certificate application and forwarded to the Landmarks Commission within seven days.",
+            "Ordinary maintenance or repair that does not change design, material, colour or outer appearance is exempt, and most interior work sits outside review, with windows and egress doors the exceptions. Cases go first to a local Design Review Advisory Committee for a recommendation, then to the eleven-member Landmarks Commission for the certificate. Whether a particular address falls inside a district is a map question, and the city keeps an interactive GIS map for exactly that purpose. We check it before we draw. We have worked with architectural review boards across northeast Ohio."
+          ]
+        },
+        {
+          "h": "The houses themselves",
+          "p": [
+            "Frame cottages and Cleveland Doubles make up much of the residential stock — two to two-and-a-half storeys, two front doors, matching floors stacked one on the other. They sit on tight lots with narrow side yards, which is a practical fact before it is an aesthetic one: material access, staging, and what an addition can honestly be.",
+            "Inside: plaster over lath, a small kitchen at the back, radiator lines exactly where an island wants to go, and a third floor with real potential once it is insulated and daylit. Doubles being brought back to single-family living need the second kitchen and the stair arrangement settled first. And with newer building all around — Battery Park, the EcoVillage houses, the studios at West 78th — we are often designing work that has to sit comfortably beside something from 1905."
+          ]
+        },
+        {
+          "h": "Neighbours, and how we start",
+          "p": [
+            "The Detroit Avenue space is our office and where we meet clients. It is not a shop. If you live a few streets away, come in and see how the work is actually made. Everything still begins the same way: a free thirty-minute Discovery Call by phone, then a $5,000 retainer to hold the calendar, credited against your final invoice.",
+            "We take a limited number of projects each year and book eight to twelve weeks ahead. Our minimum is a total project cost of $100,000, with kitchens from $125,000 — project totals, not fees. We procure the furnishings, hold them at Delivery by the Falls until installation day, and visit the site every other week during construction. Being ten minutes away, we tend to stay in touch long after the last delivery."
+          ]
+        }
+      ],
+      "estMinutes": 30
+    }
+  ]
+}
+# HIM&HIS Design — website
+
+A hand-built static site. 32 pages, no CMS, no plugins, no monthly platform fee.
+Homepage loads in about 540 KB across 12 requests; first paint measured at 168 ms.
+
+---
+
+## Putting it live
+
+**The short version:** drag the `dist` folder onto [app.netlify.com/drop](https://app.netlify.com/drop).
+It is live in about thirty seconds on a temporary address, and you can look at it on your phone
+before deciding anything.
+
+### Doing it properly
+
+1. Make a free Netlify account and create a new site.
+2. Upload the `dist` folder (drag and drop, or connect a Git repo if you prefer).
+3. **Domain.** Netlify → Domain management → Add `himandhisdesign.com`. Netlify shows you two
+   nameservers. Put those into your domain registrar. Propagation takes anywhere from ten minutes
+   to a few hours. HTTPS is issued automatically once DNS resolves.
+4. **Forms.** Both forms are already wired for Netlify Forms — no code, no third party. Submissions
+   land in Netlify → Forms. Set an email notification there so enquiries reach your inbox.
+5. Turn Squarespace off only once the new site resolves on the real domain and you have tested a
+   form submission end to end.
+
+Cost: free on Netlify's starter tier at your traffic. Cloudflare Pages works the same way if you
+would rather use them.
+
+### Before you point the domain
+
+- [ ] Drop the three team portraits into `brand/team/` (see below) and rebuild.
+- [ ] Send yourself a test enquiry and confirm it arrives.
+- [ ] Confirm the Instagram handle. The site uses `@himandhisdesign`; your old site linked
+      `@himandhis.design`.
+- [ ] Confirm the Calendly event is set to 30 minutes, by phone — the site says so in several
+      places. The URL slug reads `furniture-presentation` but the event itself is titled
+      "Discovery Call — Rob Oriti", which is what visitors see. Renaming an event in Calendly does
+      not change its URL, so this is cosmetic; change the slug in Calendly only if you want the
+      tidier link, and update `CALL` in `theme.py` if you do.
+
+### Where the Discovery Call link is used
+
+The enquiry form is deliberately the main funnel — it carries the budget and scope questions that
+screen a project before it reaches your calendar. The direct Calendly link sits in one place only,
+as a secondary option in the sidebar of `/start-a-project/`, for someone who has already decided.
+If you would rather every CTA go straight to Calendly, change `BOOK` in `theme.py` to `CALL` and
+rebuild — but you will lose the qualification.
+
+---
+
+## The old URLs
+
+`dist/_redirects` maps every old Squarespace path to its new home, so existing links and whatever
+search equity you have carry across:
+
+| Old | New |
+|---|---|
+| `/home` | `/` |
+| `/portfolio-1` | `/work/` |
+| `/kitchen`, `/bathroom`, `/bedroom`, `/living`, `/storefront` | `/work/kitchens/` etc. |
+| `/faqs-2` | `/faq/` |
+| `/work-with-us`, `/contact`, `/inquire` | `/start-a-project/` |
+| the three demo blog posts | `/journal/` |
+
+---
+
+## Changing things
+
+The site is generated from Python. Edit, then run `python3 build.py`.
+
+```
+build.py        every page, in order. Copy and image casting live here.
+theme.py        the design system — colour, type, spacing, components, page shell.
+content.py      reads the approved copy out of the JSON, with the rewrite tables applied.
+VOICE.md        how the site is written. Read this before changing any copy.
+data-west.json  the five west-side area pages.
+brand/          logo, self-hosted fonts, team portraits.
+img/            responsive WebP derivatives, generated from raw/.
+dist/           the built site. This is the folder you deploy.
+```
+
+**Changing copy.** Page structure and headings live in `build.py`. Copy that came from the
+approved source documents lives in `data/` and is rewritten on load by the tables in
+`content.py` — every change made since the first draft is listed there in one place, so you can
+see exactly what was altered and reverse anything. `VOICE.md` is the guide the whole site is
+written against.
+
+**Team portraits.** Drop `rob.jpg`, `adam.jpg`, `kay.jpg` into `brand/team/` and rebuild. The About
+page picks them up, resizes them, writes the alt text and removes the placeholder. Crop all three
+to 4:5 first so the row reads as one shoot. Bios and titles for all three are already written.
+
+**New photography.** Put full-size files in `raw/` as `NN.jpg`, run the resize step, then reference
+the number in `build.py`. Every image is served as WebP at four widths with a JPEG fallback.
+
+**Unanswered copy.** The build refuses to publish any block still containing `[[TOKEN]]` and prints
+what it skipped. The only one left is the new-construction exclusions list — what you bill
+separately. Adam's and Kay's bios are written and live.
+
+---
+
+## What is built in
+
+- Self-hosted Sanchez and Montserrat — no Google Fonts call, no third-party dependency
+- Responsive WebP at four widths with JPEG fallback, intrinsic dimensions on every image so nothing
+  shifts as the page loads
+- Alt text on all 137 image references
+- `InteriorDesign` schema with the correct address and phone, plus `FAQPage`, `BlogPosting` and
+  breadcrumbs
+- Unique title and meta description on every page, one H1 per page, no skipped heading levels
+- Security headers, HSTS, immutable caching on images and fonts
+- Keyboard-navigable menu, visible focus rings, `prefers-reduced-motion` respected
+- 20 KB of CSS and 1.3 KB of JavaScript. No framework, no build step, no dependencies at runtime.
+
+
+---
+
+## Where we say we work
+
+Eleven area pages, all with researched local detail rather than swapped place names:
+
+**West side** — Lakewood · Rocky River · Bay Village · Ohio City · Detroit–Shoreway
+**East side** — Shaker Heights · Cleveland Heights · Chagrin Falls · Gates Mills · Hunting Valley · Bratenahl
+**Beyond Ohio** — Florida, the Great Lakes, the Northeast, the Mountain West (named as regions only,
+since no specific cities were confirmed)
+
+One unverified item: whether 5900 Detroit Avenue falls inside the Gordon Square local landmark
+district. The city's boundary map returns a 404, so the Detroit–Shoreway page says only that the
+studio sits a few blocks east of Gordon Square. City Planning can confirm if you want the
+stronger claim.
+
+"""HIM&HIS — design system, layout shell and section components.
+
+Editorial and quiet: photography leads, type is restrained, chrome is almost absent.
+Brand: Sanchez (Henderson Slab fallback) for display, Montserrat (Proxima Nova fallback) for text.
+Palette: charcoal / dark blue / sand / ice blue on white.
+"""
+import json, html, os
+
+M   = json.load(open('/home/claude/hh-site/img-meta.json'))
+CAP = json.load(open('/home/claude/hh-site/img-manifest.json'))
+
+SITE   = "https://www.himandhisdesign.com"
+NAME   = "HIM&HIS Design"
+ADDR   = "5900 Detroit Avenue, Cleveland, Ohio 44102"
+PHONE  = "(216) 236-3883"
+TEL    = "+12162363883"
+EMAIL  = "Hello@himandhisdesign.com"
+IG     = "https://www.instagram.com/himandhisdesign/"
+PIN    = "https://www.pinterest.com/HimandHisDesign/"
+BOOK   = "/start-a-project"          # the qualifying form stays the single funnel
+# Calendly slug still reads "furniture-presentation" but the event is titled
+# "Discovery Call - Rob Oriti" (verified 12 Aug 2026). Renaming the event in
+# Calendly does not change the URL.
+CALL   = "https://calendly.com/rob-y4e/furniture-presentation"
+
+def e(s): return html.escape(str(s or ''))
+
+# ---------------------------------------------------------------- images
+_ALT = {}
+for _pg, _items in CAP.items():
+    for _it in _items:
+        if _it.get('alt'): _ALT.setdefault(_it['file'], _it['alt'])
+
+# hand-written alt text for the images the CMS had no caption for
+_ALT.update({
+ '24':'Leather, stone, tile and textile samples laid out on a work table during material selection',
+ '29':'Rob and Adam walking through the Him and His studio on Detroit Avenue',
+ '31':'Rob and Adam seated on the front steps of a dark green Cleveland house',
+ '30':'Folded wool and linen throws stacked on an antique wooden chest',
+ '33':'Rows of paint and finish samples fanned out across a patterned surface',
+ '41':'Vintage brass and leather objects arranged on a studio work table',
+ '45':'Ceramic vessels and apothecary bottles on a white painted shelf',
+})
+
+def alt(k, fallback=''):
+    return _ALT.get(k) or fallback or 'Interior by HIM&HIS Design, Cleveland'
+
+def ratio(k): return M[k]['ratio']
+
+def img(k, sizes="100vw", cls="", eager=False, alt_text=None, ratio_override=None):
+    """Responsive <picture>. Intrinsic ratio prevents layout shift."""
+    m=M[k]; r=ratio_override or (m['w']/m['h'])
+    import os as _os
+    avail=[s for s in (480,960,1600,2200)
+           if s<=m['w']*1.05 and _os.path.exists(f'img/{k}-{s}.webp')] or [480]
+    srcset=', '.join(f'/img/{k}-{s}.webp {s}w' for s in avail)
+    load='eager' if eager else 'lazy'
+    pri=' fetchpriority="high"' if eager else ''
+    return (f'<picture class="ph {cls}" style="--r:{r:.4f}">'
+            f'<source type="image/webp" srcset="{srcset}" sizes="{sizes}">'
+            f'<img src="/img/{k}-1600.jpg" alt="{e(alt_text or alt(k))}" '
+            f'width="{m["w"]}" height="{m["h"]}" loading="{load}" decoding="async"{pri}></picture>')
+
+# ---------------------------------------------------------------- css
+CSS = r"""
+
+@font-face{font-family:'Montserrat';font-style:normal;font-weight:100 900;font-display:swap;
+  src:url(/fonts/montserrat-var-latin.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Montserrat';font-style:normal;font-weight:100 900;font-display:swap;
+  src:url(/fonts/montserrat-var-latinext.woff2) format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:'Sanchez';font-style:normal;font-weight:400;font-display:swap;
+  src:url(/fonts/sanchez-latin.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Sanchez';font-style:normal;font-weight:400;font-display:swap;
+  src:url(/fonts/sanchez-latinext.woff2) format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  --ink:#292A2E; --slate:#495255; --moss:#4A5938;
+  --sand:#E1D6CA; --ice:#E5EAE9; --paper:#FCFBF9; --white:#fff;
+  --mute:#6E7679; --line:#E7E4DE; --line-dk:rgba(255,255,255,.13);
+  --d:'Sanchez',Georgia,'Times New Roman',serif;
+  --t:'Montserrat',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;
+  --gut:clamp(20px,5vw,80px);
+  --sec:clamp(88px,13vw,208px);
+  --max:1560px;
+  --ease:cubic-bezier(.16,1,.3,1);
+  --slow:1.4s;
+}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--t);
+  font-weight:300;font-size:clamp(14.5px,.98vw,16px);line-height:1.8;
+  font-variant-numeric:oldstyle-nums;
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;overflow-x:hidden}
+img{max-width:100%;display:block}
+a{color:inherit}
+h1,h2,h3,h4{margin:0;font-weight:400;line-height:1.08;letter-spacing:-.015em;font-family:var(--d)}
+p{margin:0 0 1.35em}
+p:last-child{margin-bottom:0}
+
+/* ---------- type scale ---------- */
+.d1{font-size:clamp(2.9rem,8vw,7.4rem);line-height:.98;letter-spacing:-.036em}
+.d2{font-size:clamp(2.05rem,4.7vw,4.3rem);line-height:1.05;letter-spacing:-.028em}
+.d3{font-size:clamp(1.5rem,2.5vw,2.4rem);line-height:1.14;letter-spacing:-.02em}
+.d4{font-size:clamp(1.1rem,1.4vw,1.38rem);line-height:1.34;letter-spacing:-.012em}
+.lede{font-size:clamp(1.02rem,1.32vw,1.28rem);line-height:1.68;font-weight:300;color:#3E4548;
+  letter-spacing:.002em}
+.eyebrow{font-family:var(--t);font-size:.6rem;font-weight:600;letter-spacing:.36em;
+  text-transform:uppercase;color:var(--moss);margin:0 0 1.9rem}
+.eyebrow.lt{color:var(--sand)}
+.small{font-size:.82rem;line-height:1.72;color:var(--mute);letter-spacing:.008em}
+.rule{height:1px;background:var(--line);border:0;margin:0}
+.idx{font-family:var(--t);font-size:.6rem;font-weight:600;letter-spacing:.28em;
+  color:#A6ADAB;font-variant-numeric:lining-nums}
+
+/* ---------- layout ---------- */
+.wrap{max-width:var(--max);margin:0 auto;padding-inline:var(--gut)}
+.narrow{max-width:820px}
+.mid{max-width:1080px}
+section{position:relative}
+.pad{padding-block:var(--sec)}
+.pad-t{padding-top:var(--sec)}
+.pad-b{padding-bottom:var(--sec)}
+.bg-sand{background:var(--sand)}
+.bg-ice{background:var(--ice)}
+.bg-ink{background:var(--ink);color:#EDEAE5}
+.bg-ink h1,.bg-ink h2,.bg-ink h3{color:#fff}
+.bg-ink .lede,.bg-ink p{color:#C7C9C6}
+.bg-white{background:var(--white)}
+
+/* ---------- images ---------- */
+.ph{display:block;position:relative;width:100%;background:var(--ice);overflow:hidden}
+.ph::before{content:"";display:block;padding-top:calc(100% / var(--r,1.5))}
+.ph>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ph.fix::before{padding-top:var(--pt,66%)}
+figure{margin:0}
+figcaption{font-size:.66rem;letter-spacing:.2em;text-transform:uppercase;color:var(--mute);
+  margin-top:1.3rem;font-weight:600}
+
+/* ---------- header ---------- */
+header{position:fixed;inset:0 0 auto;z-index:100;padding-block:clamp(16px,2vw,26px);
+  transition:background .4s ease,padding .4s ease,box-shadow .4s ease}
+header .bar{display:flex;align-items:center;justify-content:space-between;gap:24px}
+.wordmark{display:flex;align-items:center;text-decoration:none;flex:0 0 auto;z-index:2}
+.wordmark img{height:clamp(19px,2vw,25px);width:auto;transition:opacity .3s}
+nav.main{display:flex;gap:clamp(20px,2.4vw,40px);align-items:center}
+nav.main a{font-size:.68rem;font-weight:500;letter-spacing:.22em;text-transform:uppercase;
+  text-decoration:none;position:relative;padding-block:4px;white-space:nowrap}
+nav.main a::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;
+  background:currentColor;transform:scaleX(0);transform-origin:left;transition:transform .32s cubic-bezier(.4,0,.2,1)}
+nav.main a:hover::after,nav.main a[aria-current="page"]::after{transform:scaleX(1)}
+.navcta{border:1px solid currentColor;padding:.7rem 1.3rem!important;border-radius:0;transition:.4s var(--ease)}
+.navcta::after{display:none!important}
+.navcta:hover{background:var(--ink);color:var(--paper)!important;border-color:var(--ink)}
+/* over a dark hero */
+body.hero-dark header{color:#fff}
+body.hero-dark header .wordmark img{filter:brightness(0) invert(1)}
+body.hero-dark header .navcta:hover{background:#fff;color:var(--ink)!important;border-color:#fff}
+header.stuck{background:var(--paper);color:var(--ink);box-shadow:0 1px 0 var(--line);
+  padding-block:clamp(11px,1.3vw,15px)}
+body.hero-dark header.stuck{color:var(--ink)}
+body.hero-dark header.stuck .wordmark img{filter:none}
+body.hero-dark header.stuck .navcta:hover{background:var(--ink);color:var(--paper)!important;border-color:var(--ink)}
+.burger{display:none;background:none;border:0;padding:8px;cursor:pointer;color:inherit;z-index:2}
+.burger span{display:block;width:23px;height:1.4px;background:currentColor;margin:5px 0;transition:.3s}
+.navopen .burger span:nth-child(1){transform:translateY(6.4px) rotate(45deg)}
+.navopen .burger span:nth-child(2){opacity:0}
+.navopen .burger span:nth-child(3){transform:translateY(-6.4px) rotate(-45deg)}
+
+/* ---------- buttons ---------- */
+.btn{display:inline-flex;align-items:center;gap:.85rem;font-family:var(--t);font-size:.68rem;
+  font-weight:600;letter-spacing:.22em;text-transform:uppercase;text-decoration:none;
+  padding:1.15rem 2.15rem;border:1px solid var(--ink);color:var(--ink);background:none;
+  border-radius:0;cursor:pointer;transition:background .55s var(--ease),color .55s var(--ease),border-color .55s var(--ease)}
+.btn:hover{background:var(--ink);color:var(--paper)}
+.btn.solid{background:var(--ink);color:var(--paper)}
+.btn.solid:hover{background:var(--slate);border-color:var(--slate)}
+.btn.lt{border-color:rgba(255,255,255,.55);color:#fff}
+.btn.lt:hover{background:#fff;color:var(--ink);border-color:#fff}
+.btn .ar{transition:transform .55s var(--ease)}
+.btn:hover .ar{transform:translateX(6px)}
+.tlink{display:inline-flex;align-items:center;gap:.75rem;font-size:.68rem;font-weight:600;
+  letter-spacing:.22em;text-transform:uppercase;text-decoration:none;padding-bottom:.55rem;
+  border-bottom:1px solid rgba(41,42,46,.28);transition:gap .55s var(--ease),border-color .55s}
+.tlink:hover{gap:1.25rem;border-bottom-color:currentColor}
+.bg-ink .tlink{border-bottom-color:rgba(255,255,255,.3)}
+
+/* ---------- hero ---------- */
+.hero{position:relative;min-height:min(94svh,940px);display:flex;align-items:flex-end;
+  overflow:hidden;background:var(--ink)}
+.hero .ph{position:absolute;inset:0;height:100%}
+.hero .ph::before{display:none}
+.hero .ph>img{position:absolute}
+.hero .scrim{position:absolute;inset:0;
+  background:
+   linear-gradient(180deg,rgba(22,23,26,.46) 0%,rgba(22,23,26,.10) 30%,rgba(22,23,26,.34) 58%,rgba(22,23,26,.86) 100%),
+   linear-gradient(100deg,rgba(22,23,26,.60) 0%,rgba(22,23,26,.28) 42%,rgba(22,23,26,0) 72%)}
+.hero .inner{position:relative;width:100%;padding-block:clamp(56px,9vw,124px);color:#fff}
+.hero h1{color:#fff;max-width:16ch;text-shadow:0 1px 50px rgba(0,0,0,.24)}
+.hero .sub{max-width:44ch;margin-top:2rem;color:#E2E0DC;font-size:clamp(.98rem,1.2vw,1.16rem);
+  line-height:1.72;font-weight:300}
+.hero .acts{display:flex;gap:2.4rem;align-items:center;flex-wrap:wrap;margin-top:3.2rem}
+/* slow, considered entrance */
+.hero .ph>img{transform:scale(1.07);transition:transform 2.6s var(--ease)}
+.hero.lit .ph>img{transform:scale(1)}
+.hero .inner>.wrap>*{opacity:0;transform:translateY(20px)}
+.hero.lit .inner>.wrap>*{opacity:1;transform:none;
+  transition:opacity 1.5s var(--ease),transform 1.5s var(--ease)}
+.hero.lit .inner>.wrap>h1{transition-delay:.15s}
+.hero.lit .inner>.wrap>.sub{transition-delay:.34s}
+.hero.lit .inner>.wrap>.acts{transition-delay:.5s}
+.scroll-cue{position:absolute;left:var(--gut);bottom:clamp(20px,2.4vw,32px);display:flex;
+  align-items:center;gap:.8rem;font-size:.58rem;letter-spacing:.32em;text-transform:uppercase;
+  color:rgba(255,255,255,.62);font-weight:600;opacity:0;transition:opacity 1.4s var(--ease) 1.1s}
+.hero.lit .scroll-cue{opacity:1}
+.scroll-cue i{display:block;width:44px;height:1px;background:currentColor;transform-origin:left;
+  animation:cue 3.4s var(--ease) infinite}
+@keyframes cue{0%,100%{transform:scaleX(.35)}50%{transform:scaleX(1)}}
+@media (prefers-reduced-motion:reduce){
+  .hero .ph>img,.hero .inner>.wrap>*{transform:none!important;opacity:1!important;transition:none!important}
+  .scroll-cue{opacity:1;transition:none}.scroll-cue i{animation:none}}
+
+/* page header (interior pages) */
+.phdr{padding-top:clamp(140px,17vw,230px);padding-bottom:clamp(40px,5vw,68px)}
+.phdr h1{max-width:19ch}
+.phdr .lede{max-width:60ch;margin-top:1.7rem}
+
+/* ---------- grids ---------- */
+.g{display:grid;gap:clamp(20px,2.6vw,40px)}
+.g2{grid-template-columns:repeat(2,1fr)}
+.g3{grid-template-columns:repeat(3,1fr)}
+.g4{grid-template-columns:repeat(4,1fr)}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:clamp(32px,6vw,104px);align-items:center}
+.split.wide-l{grid-template-columns:1.25fr 1fr}
+.split.wide-r{grid-template-columns:1fr 1.25fr}
+.split .txt{max-width:52ch}
+.offset{padding-block:clamp(0px,4vw,72px)}
+
+/* editorial pair */
+.pair{display:grid;grid-template-columns:repeat(12,1fr);gap:clamp(18px,2.4vw,34px);align-items:end}
+.pair .a{grid-column:1/8}
+.pair .b{grid-column:9/13;padding-bottom:clamp(0px,3vw,48px)}
+.pair.flip .a{grid-column:6/13}
+.pair.flip .b{grid-column:1/5}
+
+/* ---------- cards ---------- */
+.tile{position:relative;display:block;text-decoration:none;overflow:hidden;background:var(--ink)}
+.tile .ph{transition:transform 1.9s var(--ease)}
+.tile .ph::before{padding-top:112%}
+@media(max-width:600px){.tile .ph::before{padding-top:100%}}
+.tile:hover .ph{transform:scale(1.045)}
+.tile .cap{position:absolute;inset:auto 0 0;padding:clamp(18px,2.2vw,30px);color:#fff;
+  background:linear-gradient(180deg,transparent,rgba(20,21,24,.72))}
+.tile .cap h3{font-size:clamp(1.1rem,1.6vw,1.55rem);color:#fff}
+.tile .cap span{font-size:.6rem;letter-spacing:.28em;text-transform:uppercase;color:#CFCBC4;
+  display:block;margin-top:.7rem;font-weight:600}
+
+.svc{display:block;text-decoration:none;padding:clamp(26px,3vw,42px) 0;border-top:1px solid var(--line);
+  transition:opacity .3s}
+.svc:last-child{border-bottom:1px solid var(--line)}
+.svc .row{display:grid;grid-template-columns:auto minmax(0,1.05fr) minmax(0,1fr) auto;
+  gap:clamp(20px,3.5vw,64px);align-items:baseline}
+.svc .n{font-family:var(--t);font-size:.6rem;font-weight:600;letter-spacing:.28em;
+  color:#A6ADAB;font-variant-numeric:lining-nums;padding-top:.85rem}
+.svc h3{font-size:clamp(1.5rem,2.7vw,2.6rem);transition:transform .8s var(--ease)}
+.svc:hover h3{transform:translateX(14px)}
+.svc .meta{max-width:46ch;color:var(--mute);font-size:.94rem;line-height:1.72;
+  padding-top:.3rem}
+.svc .ar{font-size:1.2rem;color:#B3B9B8;transition:transform .7s var(--ease),color .5s}
+.svc:hover .ar{transform:translateX(12px);color:var(--ink)}
+
+/* numbered process steps */
+.steps{counter-reset:s}
+.step{display:grid;grid-template-columns:clamp(52px,7vw,104px) 1fr;gap:clamp(18px,3vw,48px);
+  padding-block:clamp(26px,3.4vw,46px);border-top:1px solid var(--line)}
+.step:last-child{border-bottom:1px solid var(--line)}
+.step .num{font-family:var(--t);font-size:.62rem;font-weight:600;letter-spacing:.26em;
+  color:#AEB4B2;font-variant-numeric:lining-nums;padding-top:.6rem}
+.bg-ink .step{border-color:var(--line-dk)}
+.bg-ink .step .num{color:#7C8578}
+.step h3{font-size:clamp(1.2rem,1.8vw,1.7rem);margin-bottom:.75rem}
+.step .body{max-width:62ch}
+
+/* stat / fact row */
+.facts{display:grid;grid-template-columns:repeat(4,1fr);gap:clamp(20px,3vw,48px)}
+.fact .k{font-family:var(--d);font-size:clamp(1.7rem,2.8vw,2.7rem);line-height:1;margin-bottom:.9rem;
+  letter-spacing:-.02em;font-variant-numeric:lining-nums}
+.fact .v{font-size:.66rem;letter-spacing:.2em;text-transform:uppercase;color:var(--mute);
+  font-weight:600;line-height:1.7}
+.bg-ink .fact .v{color:#9FA5A3}
+
+/* pricing */
+.price{border-top:1px solid var(--line);padding-block:clamp(20px,2.4vw,32px);
+  display:grid;grid-template-columns:1fr auto;gap:24px;align-items:baseline}
+.price:last-of-type{border-bottom:1px solid var(--line)}
+.price .n{font-size:clamp(1rem,1.25vw,1.15rem);font-weight:400}
+.price .n small{display:block;font-size:.84rem;color:var(--mute);font-weight:300;margin-top:.3rem;max-width:46ch}
+.price .f{font-family:var(--d);font-size:clamp(1.2rem,1.9vw,1.8rem);white-space:nowrap;
+  font-variant-numeric:lining-nums;letter-spacing:-.02em}
+
+/* accordion */
+.acc{border-top:1px solid var(--line)}
+.acc:last-of-type{border-bottom:1px solid var(--line)}
+.acc summary{list-style:none;cursor:pointer;padding-block:clamp(19px,2.2vw,28px);
+  display:grid;grid-template-columns:1fr auto;gap:24px;align-items:start}
+.acc summary::-webkit-details-marker{display:none}
+.acc summary h2{font-size:clamp(1.02rem,1.32vw,1.22rem);font-family:var(--t);font-weight:500;
+  letter-spacing:0;line-height:1.5}
+.acc .pm{position:relative;width:15px;height:15px;flex:0 0 auto;margin-top:5px}
+.acc .pm::before,.acc .pm::after{content:"";position:absolute;background:var(--ink);transition:transform .34s}
+.acc .pm::before{inset:7px 0 auto;height:1.2px}
+.acc .pm::after{inset:0 7px;width:1.2px}
+.acc[open] .pm::after{transform:rotate(90deg)}
+.acc .ans{padding-bottom:clamp(20px,2.4vw,30px);max-width:68ch;color:#41484B}
+.acc .ans p{margin-bottom:1em}
+
+/* quote */
+.quote{max-width:24ch;font-family:var(--d);font-size:clamp(1.5rem,3.1vw,2.7rem);
+  line-height:1.24;letter-spacing:-.018em}
+blockquote{margin:0}
+.attrib{margin-top:2rem;font-size:.72rem;letter-spacing:.19em;text-transform:uppercase;color:var(--mute);font-weight:500}
+
+/* team */
+.team{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(22px,3vw,44px)}
+.team h3{font-size:1.18rem;margin:1.3rem 0 .3rem}
+.team .role{font-size:.7rem;letter-spacing:.19em;text-transform:uppercase;color:var(--moss);
+  font-weight:600;margin-bottom:.9rem}
+.pslot{background:var(--ice);border:1px dashed #BFC7C5;display:grid;place-items:center;
+  text-align:center;padding:26px;color:var(--mute);font-size:.76rem;letter-spacing:.1em;
+  text-transform:uppercase;aspect-ratio:4/5;line-height:1.7}
+
+/* forms */
+.field{margin-bottom:1.6rem}
+.field label{display:block;font-size:.72rem;font-weight:600;letter-spacing:.14em;
+  text-transform:uppercase;margin-bottom:.6rem}
+.field .hint{font-size:.8rem;color:var(--mute);font-weight:300;text-transform:none;
+  letter-spacing:0;margin-top:.3rem;display:block}
+.field input,.field select,.field textarea{width:100%;padding:.92rem 1rem;border:1px solid #CFD4D2;
+  background:#fff;font-family:var(--t);font-size:.95rem;font-weight:300;color:var(--ink);border-radius:2px}
+.field textarea{min-height:150px;resize:vertical}
+.field input:focus,.field select:focus,.field textarea:focus{outline:2px solid var(--slate);outline-offset:1px;border-color:var(--slate)}
+.req{color:var(--moss)}
+.f2{display:grid;grid-template-columns:1fr 1fr;gap:0 1.4rem}
+
+/* callout */
+.callout{background:var(--ice);padding:clamp(28px,3.6vw,52px)}
+.bg-ink .callout{background:rgba(255,255,255,.055)}
+
+/* journal */
+.post{display:grid;grid-template-columns:1fr 2fr;gap:clamp(24px,4vw,64px);
+  padding-block:clamp(30px,4vw,56px);border-top:1px solid var(--line);text-decoration:none}
+.post:last-of-type{border-bottom:1px solid var(--line)}
+.post h3{font-size:clamp(1.3rem,2.1vw,1.95rem);max-width:22ch;transition:opacity .3s}
+.post:hover h3{opacity:.62}
+.prose{max-width:70ch}
+.prose h2{font-size:clamp(1.4rem,2.1vw,1.95rem);margin:2.6em 0 .8em}
+.prose h3{font-size:clamp(1.12rem,1.5vw,1.35rem);margin:2.1em 0 .6em}
+.prose p{font-size:1.04rem;line-height:1.8}
+
+/* footer */
+footer{background:var(--ink);color:#A7ADAB;padding-block:clamp(56px,7vw,96px) clamp(28px,3vw,40px);font-size:.9rem}
+footer a{text-decoration:none;transition:color .25s}
+footer a:hover{color:#fff}
+.fgrid{display:grid;grid-template-columns:1.7fr 1fr 1fr 1.2fr;gap:clamp(28px,4vw,64px);
+  padding-bottom:clamp(40px,5vw,68px);border-bottom:1px solid var(--line-dk)}
+.fgrid .fh{font-size:.6rem;letter-spacing:.3em;text-transform:uppercase;color:#fff;
+  font-family:var(--t);font-weight:600;margin:0 0 1.7rem}
+.fgrid ul{list-style:none;margin:0;padding:0}
+.fgrid li{margin-bottom:.72rem}
+footer .mark{height:26px;margin-bottom:1.5rem;filter:brightness(0) invert(1);opacity:.92}
+.fbot{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;
+  padding-top:clamp(22px,2.4vw,32px);font-size:.78rem;color:#7E8785}
+
+/* reveal */
+.rv{opacity:0;transform:translateY(26px);
+  transition:opacity var(--slow) var(--ease),transform var(--slow) var(--ease)}
+.rv.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.rv{opacity:1!important;transform:none!important;transition:none}
+ .tile .ph,.svc h3{transition:none!important}}
+
+::selection{background:var(--sand);color:var(--ink)}
+:focus-visible{outline:2px solid var(--slate);outline-offset:3px}
+.skip{position:absolute;left:-9999px;top:0;background:var(--ink);color:#fff;padding:12px 20px;z-index:200}
+.skip:focus{left:12px;top:12px}
+
+/* ---------- responsive ---------- */
+@media(max-width:1080px){
+  .g4{grid-template-columns:repeat(2,1fr)}
+  .facts{grid-template-columns:repeat(2,1fr);gap:32px}
+  .pair .a,.pair.flip .a{grid-column:1/9}
+  .pair .b,.pair.flip .b{grid-column:9/13}
+}
+@media(max-width:860px){
+  nav.main{position:fixed;inset:0;background:var(--ink);flex-direction:column;
+    justify-content:center;align-items:flex-start;padding:0 var(--gut);gap:1.5rem;
+    transform:translateX(100%);transition:transform .48s cubic-bezier(.7,0,.2,1),visibility .48s;
+    visibility:hidden;z-index:1}
+  .navopen nav.main{transform:none;visibility:visible}
+  nav.main a{font-size:1.5rem;font-family:var(--d);letter-spacing:0;text-transform:none;
+    color:#fff;font-weight:400}
+  nav.main a::after{display:none}
+  .navcta{border-color:rgba(255,255,255,.5);font-family:var(--t)!important;font-size:.8rem!important;
+    letter-spacing:.15em!important;text-transform:uppercase!important;margin-top:1rem}
+  .burger{display:block}
+  body.navopen{overflow:hidden}
+  body.navopen header{color:#fff!important;background:none!important;box-shadow:none!important}
+  body.navopen header .wordmark img{filter:brightness(0) invert(1)}
+  .split,.split.wide-l,.split.wide-r{grid-template-columns:1fr;gap:32px}
+  .split.rev .txt{order:-1}
+  .g3{grid-template-columns:repeat(2,1fr)}
+  .team{grid-template-columns:1fr;gap:40px;max-width:420px}
+  .pair .a,.pair .b,.pair.flip .a,.pair.flip .b{grid-column:1/13;padding-bottom:0}
+  .post{grid-template-columns:1fr;gap:14px}
+  .offset{padding-block:0}
+  .fgrid{grid-template-columns:1fr 1fr;gap:36px}
+}
+@media(max-width:600px){
+  .g2,.g3{grid-template-columns:1fr}
+  .facts{grid-template-columns:1fr;gap:26px}
+  .f2{grid-template-columns:1fr}
+  .svc .row{grid-template-columns:1fr;gap:12px}
+  .svc .meta{padding-top:0;max-width:none}
+  .svc .ar{display:none}
+  .step{grid-template-columns:1fr;gap:8px}
+  .fgrid{grid-template-columns:1fr}
+  .hero{min-height:86svh}
+}
+"""
+
+JS = r"""
+(function(){
+  var h=document.querySelector('header'), b=document.body;
+  function s(){ h.classList.toggle('stuck', window.scrollY>28); }
+  window.addEventListener('scroll',s,{passive:true}); s();
+
+  var bg=document.querySelector('.burger');
+  if(bg) bg.addEventListener('click',function(){
+    var o=b.classList.toggle('navopen');
+    bg.setAttribute('aria-expanded',o?'true':'false');
+  });
+  document.querySelectorAll('nav.main a').forEach(function(a){
+    a.addEventListener('click',function(){ b.classList.remove('navopen'); });
+  });
+  document.addEventListener('keydown',function(ev){
+    if(ev.key==='Escape') b.classList.remove('navopen');
+  });
+
+  var hero=document.querySelector('.hero');
+  if(hero) requestAnimationFrame(function(){ setTimeout(function(){hero.classList.add('lit')},60); });
+
+  var els=[].slice.call(document.querySelectorAll('.rv'));
+  if(!('IntersectionObserver' in window)||matchMedia('(prefers-reduced-motion:reduce)').matches){
+    els.forEach(function(x){x.classList.add('in')}); return;
+  }
+  var io=new IntersectionObserver(function(en){
+    en.forEach(function(x){ if(x.isIntersecting){ x.target.classList.add('in'); io.unobserve(x.target);} });
+  },{rootMargin:'0px 0px -8% 0px',threshold:.06});
+  els.forEach(function(x){io.observe(x)});
+})();
+"""
+
+# ---------------------------------------------------------------- chrome
+NAV = [("Work","/work/"),("Services","/services/"),("About","/about/"),
+       ("Process","/process/"),("Journal","/journal/")]
+
+def header(cur=''):
+    ac=' aria-current="page"'
+    links=''.join(
+        f'<a href="{u}"{ac if cur==u else ""}>{e(n)}</a>' for n,u in NAV)
+    return f'''<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap bar">
+<a class="wordmark" href="/" aria-label="{e(NAME)} home"><img src="/img/logo.svg" alt="{e(NAME)}" width="150" height="26"></a>
+<button class="burger" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>
+<nav class="main">{links}<a class="navcta" href="{BOOK}">Start a project</a></nav>
+</div></header>'''
+
+def footer():
+    work=''.join(f'<li><a href="/work/{s}/">{e(n)}</a></li>' for s,n in
+        [("kitchens","Kitchens"),("living","Living spaces"),("bedrooms","Bedrooms"),
+         ("bathrooms","Bathrooms"),("commercial","Commercial")])
+    svc=''.join(f'<li><a href="/services/{s}/">{e(n)}</a></li>' for s,n in
+        [("design-consulting","Design consulting"),("renovation","Renovation"),
+         ("new-construction","New construction")])
+    _w=[("lakewood","Lakewood"),("rocky-river","Rocky River"),("bay-village","Bay Village"),
+        ("ohio-city","Ohio City"),("detroit-shoreway","Detroit\u2013Shoreway")]
+    _e=[("shaker-heights","Shaker Heights"),("cleveland-heights","Cleveland Heights"),
+        ("chagrin-falls","Chagrin Falls"),("gates-mills","Gates Mills"),
+        ("hunting-valley","Hunting Valley"),("bratenahl","Bratenahl")]
+    areas=(''.join(f'<li><a href="/interior-design/{s}/">{e(n)}</a></li>' for s,n in _w)
+        + '<li style="margin-top:1.1rem"></li>'
+        + ''.join(f'<li><a href="/interior-design/{s}/">{e(n)}</a></li>' for s,n in _e)
+        + '<li style="margin-top:1.3rem;color:#7E8785">Florida &middot; the Great Lakes<br>the Northeast &middot; the Mountain West</li>')
+    return f'''<footer><div class="wrap">
+<div class="fgrid">
+  <div>
+    <img class="mark" src="/img/logo.svg" alt="{e(NAME)}" width="150" height="26">
+    <p style="max-width:33ch;line-height:1.85">A Cleveland interior design studio. We design houses that feel like the people who live in them, a few at a time.</p>
+    <p style="margin-top:1.6rem">
+      <a href="{ADDR and 'https://maps.google.com/?q='+ADDR.replace(' ','+')}">{e(ADDR)}</a><br>
+      <a href="tel:{TEL}">{e(PHONE)}</a><br>
+      <a href="mailto:{EMAIL}">{e(EMAIL)}</a>
+    </p>
+  </div>
+  <div><p class="fh">Work</p><ul>{work}</ul></div>
+  <div><p class="fh">Services</p><ul>{svc}<li style="margin-top:1.3rem"><a href="/process/">Process</a></li>
+    <li><a href="/faq/">Questions</a></li><li><a href="/renovation-guide/">Planning guide</a></li></ul></div>
+  <div><p class="fh">Where we work</p><ul>{areas}</ul></div>
+</div>
+<div class="fbot">
+  <span>&copy; 2026 {e(NAME)}. Cleveland, Ohio.</span>
+  <span><a href="{IG}" rel="noopener">Instagram</a> &nbsp;·&nbsp; <a href="{PIN}" rel="noopener">Pinterest</a>
+   &nbsp;·&nbsp; <a href="/start-a-project/">Start a project</a></span>
+</div></div></footer>'''
+
+# ---------------------------------------------------------------- page shell
+def page(slug, title, desc, body, cur='', hero_dark=False, schema=None, og_img='05', noindex=False):
+    canon = SITE + ('/' if slug=='' else f'/{slug}/')
+    cls = 'hero-dark' if hero_dark else ''
+    sch = f'<script type="application/ld+json">{json.dumps(schema,separators=(",",":"))}</script>' if schema else ''
+    return f'''<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{e(title)}</title>
+<meta name="description" content="{e(desc)}">{'<meta name="robots" content="noindex,follow">' if noindex else ''}
+<link rel="canonical" href="{canon}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="{e(NAME)}">
+<meta property="og:title" content="{e(title)}">
+<meta property="og:description" content="{e(desc)}">
+<meta property="og:url" content="{canon}">
+<meta property="og:image" content="{SITE}/img/{og_img}-1600.jpg">
+<meta property="og:image:alt" content="{e(alt(og_img))}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#292A2E">
+<link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="preload" as="font" type="font/woff2" href="/fonts/sanchez-latin.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="/fonts/montserrat-var-latin.woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+{sch}
+</head>
+<body class="{cls}">
+{header(cur)}
+<main id="main">
+{body}
+</main>
+{footer()}
+<script src="/site.js" defer></script>
+</body></html>'''
+
+# ---------------------------------------------------------------- components
+def hero(k, h1, sub, primary=("Start a project", BOOK), secondary=("See the work","/work/")):
+    acts=f'<a class="btn lt solid" style="background:#fff;color:#292A2E;border-color:#fff" href="{primary[1]}">{e(primary[0])}<span class="ar">&rarr;</span></a>'
+    if secondary: acts+=(f'<a class="tlink" style="color:#fff;border-bottom-color:rgba(255,255,255,.38)"'
+                         f' href="{secondary[1]}">{e(secondary[0])}<span class="ar">&rarr;</span></a>')
+    return f'''<section class="hero">{img(k,"100vw",eager=True)}<div class="scrim"></div>
+<div class="inner"><div class="wrap">
+<h1 class="d1">{e(h1)}</h1><p class="sub">{e(sub)}</p>
+<div class="acts">{acts}</div></div></div>
+<div class="scroll-cue"><i></i>Scroll</div></section>'''
+
+def phdr(eyebrow, h1, lede='', bg=''):
+    l=f'<p class="lede">{e(lede)}</p>' if lede else ''
+    return f'''<section class="phdr {bg}"><div class="wrap"><div class="mid">
+<p class="eyebrow{" lt" if bg=="bg-ink" else ""}">{e(eyebrow)}</p><h1 class="d1">{e(h1)}</h1>{l}
+</div></div></section>'''
+
+def cta(title="Tell us about the home.",
+        body="Every project starts the same way: thirty minutes on the phone, no charge and no pitch. You tell us about the house and what is not working in it, and we tell you honestly whether we are the right studio for it. Most of our clients come back afterwards — for the next room, or the next house, or the one by the lake. We would rather begin something that lasts than close something that does not.",
+        btn=("Start a project", BOOK)):
+    return f'''<section class="pad bg-ink"><div class="wrap"><div class="split">
+<div class="txt rv"><h2 class="d2">{e(title)}</h2><p class="lede" style="margin-top:1.5rem">{e(body)}</p></div>
+<div class="rv" style="justify-self:start">
+<a class="btn lt" href="{btn[1]}">{e(btn[0])}<span class="ar">&rarr;</span></a>
+<p class="small" style="margin-top:2.2rem;color:#9FA5A3">Or call <a href="tel:{TEL}" style="color:#E1D6CA">{e(PHONE)}</a><br>
+Monday to Friday, 9am&ndash;7pm</p></div>
+</div></div></section>'''
+
+# HIM&HIS — voice
+
+> **The core idea: heritage.** Homes that look gathered rather than decorated —
+> collected slowly, layered, lived in, with things that came from somewhere. Never staged,
+> never showroom-matched. This is the thread through everything.
+
+Reference points: **Nate Berkus** and **Studio McGee**. Warm, emotionally direct, feeling-first.
+Not the austere European register (Vervoordt, Van Duysen) — Rob explicitly ruled that out.
+
+## What that register actually does
+
+From the real sites:
+- McGee: *"design has always been about how a space makes you feel — not just how it looks."*
+- McGee: *"collected, comfortable, and effortlessly timeless"* · *"the hand-finished details that make a house feel like home"*
+- Berkus: *"your home should tell your story"* · *"timeless and deeply personal"* · *"approachable and elevated"*
+
+The moves underneath:
+1. **Feeling before appearance.** The subject is how it is to live there, not how it photographs.
+2. **The people, not the rooms.** A house is about who is in it.
+3. **Collected, not decorated.** Time is a virtue. Things earn their place.
+4. **Craft named specifically.** Hand-finished, plaster, joinery — concrete nouns, not "quality."
+5. **Timeless said plainly.** Longevity is the promise.
+6. **Short warm declaratives**, then one longer sentence with texture in it.
+
+## The trap
+
+Those exact phrases are now everywhere. "Your home should tell your story" is a cliché and
+will read as generic on a firm charging a $100,000 minimum. **The warmth has to come with
+specificity, or it is just soft.** Every warm claim gets anchored to something physical and real:
+a Tuesday morning, February light, the room everyone ends up in, plaster that will not tolerate
+a casual demolition schedule.
+
+## Rules
+
+**Do**
+- Address the reader as *you*, generously
+- Name real, physical things — materials, seasons, hours of the day, rooms
+- Write short. Then occasionally long, for rhythm
+- Let confidence come from specificity rather than adjectives
+- Keep the optimism. This register is warm, not wry and not cool
+
+**Never**
+- transform · stunning · dream home · elevate your space · curated · bespoke · luxury (as a self-description)
+- "tell your story" · "make life beautiful" · "your vision, our expertise" — borrowed and worn out
+- Exclamation marks
+- Selling process on the front page. Competence is demonstrated, not listed
+
+## Where each register belongs
+
+| Page | Register |
+|---|---|
+| Home, Work, About | Warm, feeling-first. This is the brand. |
+| Services, Process | Warm opening, then plain and precise. People here are deciding. |
+| FAQ, pricing, forms | **Plain.** Do not warm these up — clarity is the courtesy. |
+| Area pages | Warm intro, then the specific local knowledge as-is. It is the proof. |
+
+## Structural change Rob approved
+
+Operational proof points — accountability, protected calendar, installation logistics — come **off
+the homepage** and live on Process and in the FAQ, where someone serious will find them. The
+homepage leads with the work and with judgment.
+
+
+---
+
+## The heritage thread (added after Rob's second pass)
+
+Rob's direction: *"more heritage-driven. more collected and lived in, more curated over time
+so it feels like home."* And the goal is not just new business — it is **trust, and repeat
+clients.** Someone who comes back for the next room, the next house, the lake place.
+
+This is honest positioning, not a pose. His own photographs are full of antiques, vintage brass,
+inherited-looking pieces and rooms that read as gathered. The copy just has to catch up.
+
+**Say "home," not "house,"** wherever the sentence is about feeling. Keep "house" only where it
+means the physical building — structure, plaster, footprint, permits.
+
+**Vocabulary that carries the idea:** gathered · collected · layered · lived in · settled ·
+patina · inherited · slowly · over time · with a past · things that came from somewhere ·
+generations · handed down · a home that keeps going
+
+**Avoid:** curated (worn out) · timeless (say it by showing it) · heirloom (precious) ·
+old-world · "storied" · anything that sounds like a period drama
+
+**Two traps to avoid**
+1. **Nostalgia.** Heritage here means depth and time, not fustiness. These are homes with young
+   families in them.
+2. **Guarantees.** "Rooms you will still love in fifteen years" was cut for reading as a warranty.
+   Never promise how someone will feel later. Describe the intent instead.
+
+**Repeat clients.** Somewhere on the front page and in the CTA, the language should imply a long
+relationship rather than a transaction that ends at installation. Homes change. So do families.
